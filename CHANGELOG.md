@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Adding a host through Mission Control: while ssm tries to log in again, the progress now names
+  why the last attempt failed. A connection that timed out reads "ssm cannot reach the host's SSH
+  port" instead of "waiting for ssm_public_key to be authorized", which is shown only after a
+  refused login.
+
 ## [4.18.2] - 2026-11-21
 
 ### Security

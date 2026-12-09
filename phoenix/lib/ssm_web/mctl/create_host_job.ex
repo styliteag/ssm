@@ -134,20 +134,15 @@ defmodule SsmWeb.Mctl.CreateHostJob do
   # deadline. The host is re-read each time (deleted or disabled meanwhile).
   # `auth_failed?`: a login of this job has failed before.
   defp attempt(host, ctx, deadline, n, delay, auth_failed?) do
-    if n > 1 do
-      Jobs.progress(
-        ctx.job_id,
-        "waiting for ssm_public_key to be authorized for #{ctx.username} (login attempt #{n})"
-      )
-    else
-      Jobs.progress(ctx.job_id, "probing SSH host key and logging in as #{ctx.username}")
-    end
+    if n == 1,
+      do: Jobs.progress(ctx.job_id, "probing SSH host key and logging in as #{ctx.username}")
 
     case HostKeys.pin(host, ctx.pin_opts) do
       {:error, reason} = error ->
         retry? = retry?(reason, auth_failed?)
 
         if retry? and now_ms() + delay <= deadline do
+          Jobs.progress(ctx.job_id, waiting(code(reason), ctx, n))
           Process.sleep(delay)
           failed? = auth_failed? or code(reason) == "auth_failed"
           retry(host.id, ctx, deadline, n + 1, min(delay * 2, ctx.wait[:max_delay_ms]), failed?)
@@ -159,6 +154,21 @@ defmodule SsmWeb.Mctl.CreateHostJob do
         ok
     end
   end
+
+  # What the job waits for, by the reason the last attempt failed: only a
+  # failed login means the key is not authorized yet.
+  defp waiting("auth_failed", ctx, n),
+    do: "waiting for ssm_public_key to be authorized for #{ctx.username} (login attempt #{n})"
+
+  defp waiting("timeout", _ctx, n),
+    do:
+      "the SSH connection timed out (attempt #{n}): ssm cannot reach the host's SSH port; " <>
+        "trying again"
+
+  defp waiting(_refused, _ctx, n),
+    do:
+      "the host refused the SSH connection after a failed login (attempt #{n}): it may " <>
+        "block ssm's address for a while; trying again"
 
   defp retry(host_id, ctx, deadline, n, delay, auth_failed?) do
     case Hosts.get_host(host_id) do
