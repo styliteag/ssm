@@ -177,6 +177,14 @@ defmodule SsmWeb.DiffLive do
 
   defp summarize(%HostDiff{} = diff), do: HostStatus.from_sync_status(SyncCheck.status(diff))
 
+  # the page shows root first, then admin (root's name on some appliances),
+  # then the rest by name; Ssm.Diffs keeps its plain name order (API, sync)
+  defp display_order(logins), do: Enum.sort_by(logins, &{login_rank(&1.login), &1.login})
+
+  defp login_rank("root"), do: 0
+  defp login_rank("admin"), do: 1
+  defp login_rank(_login), do: 2
+
   @impl true
   def handle_async(:statuses, {:ok, _done}, socket) do
     {:noreply, socket}
@@ -204,7 +212,7 @@ defmodule SsmWeb.DiffLive do
 
         {:noreply,
          assign(socket,
-           detail: diff,
+           detail: %{diff | logins: display_order(diff.logins)},
            detail_error: nil,
            statuses: statuses,
            checks: checks,
@@ -1316,7 +1324,11 @@ defmodule SsmWeb.DiffLive do
             </button>
           </div>
 
-          <div :for={login <- (@detail && @detail.logins) || []} class="space-y-1">
+          <div
+            :for={login <- (@detail && @detail.logins) || []}
+            data-login={login.login}
+            class="space-y-1"
+          >
             <div class="flex items-center gap-2 pt-2">
               <.icon name="hero-user-circle" class="size-4 opacity-70" />
               <span class="font-mono text-sm font-medium">{login.login}</span>

@@ -208,6 +208,35 @@ defmodule SsmWeb.DiffLiveTest do
     assert %{state: "drift"} = Ssm.Diffs.HostChecks.stored()[host.id]
   end
 
+  describe "login order in the detail" do
+    defp shown_logins(conn, logins) do
+      user = user_fixture()
+      host = host_fixture()
+      for login <- logins, do: authorization_fixture(user, host, %{login: login})
+
+      stub_keyfiles(
+        host.id,
+        Enum.map(logins, &%{login: &1, has_pragma: true, readonly_condition: nil, keyfile: ""})
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+
+      view
+      |> render_async()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#diff-detail [data-login]")
+      |> LazyHTML.attribute("data-login")
+    end
+
+    test "root comes first, then admin, then the rest by name", %{conn: conn} do
+      assert shown_logins(conn, ~w(alpha zeta admin root)) == ~w(root admin alpha zeta)
+    end
+
+    test "without root, admin comes first", %{conn: conn} do
+      assert shown_logins(conn, ~w(zeta alpha admin)) == ~w(admin alpha zeta)
+    end
+  end
+
   test "Sync is highlighted only when the host drifts", %{conn: conn} do
     host = synced_setup()
     {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")

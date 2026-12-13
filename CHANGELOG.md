@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Diff page: a host's logins list root first, then admin, then the others by name. Without root,
+  admin comes first. The `/api/v2` diff and the order a sync writes in stay by name.
+
 ## [4.19.1] - 2026-12-13
 
 ### Added
