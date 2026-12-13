@@ -804,6 +804,22 @@ defmodule SsmWeb.DiffLiveTest do
       assert Ssm.Diffs.SyncRunner.status(host.id) == :idle
     end
 
+    test "sync all shows its progress while it runs", %{conn: conn} do
+      host = two_login_setup()
+      Ssm.Diffs.StatusCache.put(host.id, {:needs_sync, 2, 0})
+
+      {:ok, view, _html} = live(conn, ~p"/diff?view=cards")
+      view |> element("#sync-all") |> render_click()
+      assert_receive {:paused, writer}, 2_000
+
+      assert has_element?(view, "#sync-progress-count", "0 of 1 hosts")
+      assert has_element?(view, "#sync-progress-current", "web1")
+
+      send(writer, :go)
+      assert render_async(view) =~ "Sync all done: 1 hosts synced."
+      refute has_element?(view, "#sync-progress")
+    end
+
     test "sync all skips a host that is already syncing", %{conn: conn} do
       host = two_login_setup()
 

@@ -36,6 +36,21 @@ defmodule Ssm.Diffs.SyncRunnerTest do
     assert Ssm.Activity.details(entry)["error"] == "boom"
   end
 
+  test "progress: the claimed count, then each host as it starts and ends" do
+    one = host_fixture(%{name: "crashy1"})
+    two = host_fixture(%{name: "crashy2"})
+
+    assert {:ok, %{results: [_, _]}} =
+             SyncRunner.run([one, two], "tester", client: RaisingClient, progress: self())
+
+    assert_received {SyncRunner, :progress, {:claimed, 2}}
+    assert_received {SyncRunner, :progress, {:started, %{id: id1}}}
+    assert_received {SyncRunner, :progress, {:done, %{id: ^id1}, false}}
+    assert_received {SyncRunner, :progress, {:started, %{id: id2}}}
+    assert_received {SyncRunner, :progress, {:done, %{id: ^id2}, false}}
+    assert Enum.sort([id1, id2]) == Enum.sort([one.id, two.id])
+  end
+
   test "no hosts: nothing runs" do
     assert SyncRunner.run([], "tester") == {:ok, %{results: [], busy: []}}
   end

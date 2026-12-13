@@ -36,6 +36,7 @@ defmodule SsmWeb.DiffLive do
   alias Ssm.Diffs.StatusCache
   alias Ssm.Diffs.SyncCheck
   alias Ssm.Diffs.SyncRunner
+  alias SsmWeb.SyncProgress
   alias Ssm.Hosts
   alias Ssm.Hosts.Host
   alias Ssm.Hosts.ManagedLogins
@@ -85,6 +86,7 @@ defmodule SsmWeb.DiffLive do
       socket
       |> assign(page_title: "Sync")
       |> assign(hosts: hosts, statuses: statuses, checks: checks, syncing: false)
+      |> assign(sync_progress: nil)
       |> assign(detail: nil, detail_error: nil, detail_loading: false)
       |> assign(key_owners: %{}, host_auths: %{}, keyfiles: %{}, unknown_key: nil)
       |> assign(remove_user: nil, host_key: nil, host_key_busy: false)
@@ -384,12 +386,12 @@ defmodule SsmWeb.DiffLive do
   def handle_async(:sync_all, {:ok, {:error, reason}}, socket) do
     {:noreply,
      socket
-     |> assign(:syncing, false)
+     |> sync_all_ended()
      |> put_flash(:error, ErrorText.crashed("Sync all", reason))}
   end
 
   def handle_async(:sync_all, {:ok, {:ok, %{results: results, busy: busy}}}, socket) do
-    socket = assign(socket, :syncing, false)
+    socket = sync_all_ended(socket)
 
     ok = Enum.count(results, fn {_host, result} -> match?({:ok, _}, result) end)
     failed = length(results) - ok
@@ -421,11 +423,19 @@ defmodule SsmWeb.DiffLive do
   def handle_async(:sync_all, {:exit, reason}, socket) do
     {:noreply,
      socket
-     |> assign(:syncing, false)
+     |> sync_all_ended()
      |> put_flash(:error, ErrorText.crashed("Sync all", reason))}
   end
 
+  defp sync_all_ended(socket), do: assign(socket, syncing: false, sync_progress: nil)
+
   @impl true
+  # "Sync all" progress from Ssm.Diffs.SyncRunner; late messages after the run are dropped
+  def handle_info({SyncRunner, :progress, event}, %{assigns: %{sync_progress: %{} = p}} = socket),
+    do: {:noreply, assign(socket, :sync_progress, SyncProgress.step(p, event))}
+
+  def handle_info({SyncRunner, :progress, _event}, socket), do: {:noreply, socket}
+
   def handle_info({:host_check, host_id, {:ok, %HostCheck{} = check}}, socket) do
     {:noreply,
      socket
@@ -824,10 +834,12 @@ defmodule SsmWeb.DiffLive do
     if to_sync == [] do
       {:noreply, put_flash(socket, :info, "Nothing to sync.")}
     else
+      page = self()
+
       {:noreply,
        socket
-       |> assign(:syncing, true)
-       |> start_async(:sync_all, fn -> SyncRunner.run(to_sync, actor) end)}
+       |> assign(syncing: true, sync_progress: SyncProgress.new(length(to_sync)))
+       |> start_async(:sync_all, fn -> SyncRunner.run(to_sync, actor, progress: page) end)}
     end
   end
 
@@ -1410,6 +1422,8 @@ defmodule SsmWeb.DiffLive do
           </.button>
         </:actions>
       </.header>
+
+      <SyncProgress.bar :if={@sync_progress} progress={@sync_progress} />
 
       <p :if={@hosts == []} class="text-sm opacity-60">No hosts configured.</p>
 

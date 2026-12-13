@@ -43,16 +43,20 @@ defmodule Ssm.Diffs.SyncRunner do
   returned by `SyncAudit.log/3`, `busy` the hosts another run already
   syncs (not touched) — or `{:error, {:crashed, reason}}` when the run
   itself died. Hosts are synced one after another. Option `:client` (SSH
-  client, default `Ssm.Ssh`).
+  client, default `Ssm.Ssh`); option `:progress` (a pid, e.g. the page)
+  receives `{Ssm.Diffs.SyncRunner, :progress, event}` while the run goes:
+  `{:claimed, count}` first, then per host `{:started, host}` and
+  `{:done, host, ok?}`.
   """
   @spec run([Host.t()], String.t(), keyword()) :: {:ok, result()} | {:error, {:crashed, term()}}
   def run(hosts, actor, opts \\ []) do
     client = Keyword.get(opts, :client, Ssm.Ssh)
+    progress = Keyword.get(opts, :progress)
     runner = GenServer.whereis(__MODULE__)
     monitor = Process.monitor(runner)
 
     try do
-      case GenServer.call(runner, {:start, hosts, actor, client, self()}) do
+      case GenServer.call(runner, {:start, hosts, actor, client, progress, self()}) do
         {:ok, nil, busy} -> {:ok, %{results: [], busy: busy}}
         {:ok, run, busy} -> await(run, busy, monitor)
       end
@@ -79,7 +83,7 @@ defmodule Ssm.Diffs.SyncRunner do
   def init(:ok), do: {:ok, %{hosts: %{}, tasks: %{}}}
 
   @impl true
-  def handle_call({:start, hosts, actor, client, reply_to}, _from, state) do
+  def handle_call({:start, hosts, actor, client, progress, reply_to}, _from, state) do
     run = make_ref()
     {claimed_ids, busy_ids, held} = State.claim(state.hosts, Enum.map(hosts, & &1.id), run)
     pick = fn ids -> hosts |> Enum.uniq_by(& &1.id) |> Enum.filter(&(&1.id in ids)) end
@@ -91,7 +95,7 @@ defmodule Ssm.Diffs.SyncRunner do
       claimed ->
         task =
           Task.Supervisor.async_nolink(Ssm.Diffs.TaskSupervisor, fn ->
-            execute(run, claimed, actor, client)
+            execute(run, claimed, actor, client, progress)
           end)
 
         tasks = Map.put(state.tasks, task.ref, {run, reply_to})
@@ -128,13 +132,20 @@ defmodule Ssm.Diffs.SyncRunner do
 
   ## The run (task under Ssm.Diffs.TaskSupervisor)
 
-  defp execute(run, hosts, actor, client) do
+  defp execute(run, hosts, actor, client, progress) do
+    notify(progress, {:claimed, length(hosts)})
+
     Enum.map(hosts, fn host ->
+      notify(progress, {:started, host})
       outcome = sync_one(host, actor, client)
       GenServer.cast(__MODULE__, {:host_done, run, host.id})
+      notify(progress, {:done, host, match?({:ok, _}, outcome)})
       {host, outcome}
     end)
   end
+
+  defp notify(nil, _event), do: :ok
+  defp notify(pid, event), do: send(pid, {__MODULE__, :progress, event})
 
   # every outcome is audited, a crash of one host's sync too
   defp sync_one(%Host{} = host, actor, client) do

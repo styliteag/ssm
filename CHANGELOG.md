@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Sync page, "Sync all": a progress bar shows how many hosts are done, which host is being synced
+  and which failed so far. It shows in the page that started the run only.
+
 ### Changed
 
 - Access page, Principals view: hosts are now the rows and principals the columns, so all hosts

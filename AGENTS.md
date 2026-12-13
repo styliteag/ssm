@@ -198,7 +198,9 @@ running(run) → idle. `SyncRunner.run/3` claims only idle hosts (a running one 
 `busy`: the page shows "A sync of <host> is already running."), runs sync and `SyncAudit` entry
 under the host's `WriteLock` in a task under `Ssm.Diffs.TaskSupervisor` (not linked to the
 LiveView — closing the page mid-sync still finishes and audits), frees each host when its audit
-is written and the rest when the run ends or crashes; the caller only waits for the reply.
+is written and the rest when the run ends or crashes; the caller only waits for the reply. Option `:progress` (a pid) gets
+`{SyncRunner, :progress, {:claimed, n} | {:started, host} | {:done, host, ok?}}`; the diff page's "Sync all"
+shows it as a bar (`SsmWeb.SyncProgress`, state only in the starting page).
 `DiffLive` keeps `syncing` as a page flag and refuses a second start server-side. The `/api/v2`
 sync (`POST /diffs/{host_id}/sync`, `DiffController`) goes through `SyncRunner.run/3` too, actor =
 token subject; a busy host is 409 `SYNC_RUNNING` with `Retry-After` at once (no audit row).
