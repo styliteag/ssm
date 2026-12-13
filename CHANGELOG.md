@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.9] - 2026-12-13
+
 ### Added
 
 - Diff page (single host): a menu (⋮) next to "Read again" with "Edit host", "Enable host" /
