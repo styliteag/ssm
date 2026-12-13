@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.5] - 2026-12-13
+
 ### Added
 
 - TrueNAS (SCALE and CORE) is no longer readonly: ssm writes a login's keys through the TrueNAS
