@@ -54,16 +54,19 @@ defmodule SsmWeb.UsersLiveTest do
     assert has_element?(view, "#users-#{user.id} a[href='/keys?user_id=#{user.id}']", "1")
   end
 
-  test "creates a user through the modal and logs it", %{conn: conn} do
+  test "creates a user through the modal, logs it and opens its page", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/users")
 
     view |> element("#new-user") |> render_click()
 
-    view
-    |> form("#user-form", user: %{username: "carol", comment: "ops"})
-    |> render_submit()
+    {:ok, page, _html} =
+      view
+      |> form("#user-form", user: %{username: "carol", comment: "ops"})
+      |> render_submit()
+      |> follow_redirect(conn)
 
-    assert has_element?(view, "#users", "carol")
+    assert has_element?(page, "#user-name", "carol")
+    assert has_element?(page, "#user-key-form")
 
     assert [entry] = Ssm.Activity.list()
     assert entry.activity_type == "user"

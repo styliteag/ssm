@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- SSH user page: add a key by pasting it (checked as you type), remove keys, and disable or enable
+  the user right there. "New SSH user" now opens the new user's page, so its key follows at once.
+- Edit key: the dialog shows owner, type and key as plain text instead of locked form fields.
+
 ## [4.19.11] - 2026-12-13
 
 ### Added

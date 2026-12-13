@@ -136,14 +136,22 @@ defmodule SsmWeb.UsersLive do
       end
 
     case result do
+      # a new user has no key yet: its page is where the key is pasted
+      {:ok, user} when is_nil(socket.assigns.editing) ->
+        log_user_activity(socket, :create, user)
+
+        {:noreply,
+         socket
+         |> put_flash(:info, "User #{user.username} created. Paste its public key below.")
+         |> push_navigate(to: ~p"/users/#{user.id}")}
+
       {:ok, user} ->
-        action = if socket.assigns.editing, do: :update, else: :create
-        log_user_activity(socket, action, user)
+        log_user_activity(socket, :update, user)
 
         {:noreply,
          socket
          |> assign(form: nil, editing: nil)
-         |> put_flash(:info, "User #{user.username} #{action}d.")
+         |> put_flash(:info, "User #{user.username} updated.")
          |> reload_users()}
 
       {:error, :out_of_scope} ->
@@ -537,7 +545,10 @@ defmodule SsmWeb.UsersLive do
     >
       <.header>
         SSH users
-        <:subtitle>{@user_count} people or services whose keys ssm places on hosts</:subtitle>
+        <:subtitle>
+          {@user_count} people or services whose keys ssm places on hosts. Open one to add its
+          keys; the login it gets on a host is set on the Access page.
+        </:subtitle>
         <:actions>
           <.button id="new-user" variant="primary" phx-click="new">
             <.icon name="hero-plus" class="size-4" /> New SSH user

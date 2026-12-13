@@ -329,7 +329,9 @@ gap moves forward by the gap, an ambiguous one is the first occurrence; `day_ran
 `local_to_utc/2` and shows `@time_zone` in its label. Deliberate UTC in the UI: none.
 
 **Navigation**: `SsmWeb.Links` (imported in every LiveView) holds the cross-link paths
-(`host_path/1` → diff, `user_path/1` → `/users/:id` `SsmWeb.UserLive`, `keys_path/1`, `grants_path/1`),
+(`host_path/1` → diff, `user_path/1` → `/users/:id` `SsmWeb.UserLive` — the person page: paste/remove
+keys and enable/disable there, only for a `Users.writable?/2` user, never a CA; "New SSH user" opens it —
+`keys_path/1`, `grants_path/1`),
 `host_link`/`user_link`/`copy_text` components, `short_key_line/1`, and `list_search` + `query_params/2`
 + `matches?/2` for list searches. List filters live in the URL (`push_patch`); `assets/js/app.js`
 remembers each page's query in `sessionStorage` and restores it when the page opens without one.

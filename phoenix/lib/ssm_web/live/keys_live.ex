@@ -557,7 +557,10 @@ defmodule SsmWeb.KeysLive do
     >
       <.header>
         SSH keys
-        <:subtitle>{@stats.total} stored public keys</:subtitle>
+        <:subtitle>
+          {@stats.total} stored public keys, each owned by an SSH user. A person's keys are
+          easiest to add on their SSH user page.
+        </:subtitle>
         <:actions>
           <.button id="import-keys" phx-click="import-open">
             <.icon name="hero-arrow-up-tray" class="size-4" /> Import keys
@@ -833,26 +836,30 @@ defmodule SsmWeb.KeysLive do
 
       <.form for={@form} id="key-form" phx-change="validate" phx-submit="save" class="space-y-2">
         <.input
+          :if={!@editing}
           field={@form[:user_id]}
           type="select"
           searchable
           label="SSH user"
           prompt="Select a user"
           options={Enum.map(@users, &{&1.username, &1.id})}
-          disabled={@editing != nil}
           required
         />
 
         <%= if @editing do %>
-          <.input
-            field={@form[:key_type]}
-            type="select"
-            label="Key type"
-            options={UserKey.key_types()}
-            disabled
-            required
-          />
-          <.input field={@form[:key_base64]} type="textarea" label="Key material" disabled required />
+          <div id="key-form-summary" class="space-y-1 rounded-field bg-base-200 px-3 py-2 text-sm">
+            <p>
+              <span class="opacity-70">Owner</span>
+              <span class="font-medium">{@editing.user && @editing.user.username}</span>
+            </p>
+            <p class="flex min-w-0 items-center gap-2">
+              <span class="badge badge-ghost badge-sm">{@editing.key_type}</span>
+              <code class="min-w-0 truncate font-mono text-xs">{short_base64(@editing.key_base64)}</code>
+            </p>
+            <p class="text-xs opacity-70">
+              Type and key material never change. To replace the key, add the new one and remove this one.
+            </p>
+          </div>
         <% else %>
           <.input
             type="textarea"

@@ -101,6 +101,22 @@ defmodule SsmWeb.ScopeLiveTest do
       end
     end
 
+    test "/users/:id offers key changes only for a writable user", %{conn: conn, provider: p} do
+      alice = Ssm.Repo.get_by!(Ssm.Users.User, username: "alice")
+      bob = Ssm.Repo.get_by!(Ssm.Users.User, username: "bob")
+
+      {:ok, lv, _html} = live(scoped(conn, p), ~p"/users/#{alice.id}")
+      assert has_element?(lv, "#user-key-form")
+
+      {:ok, lv, _html} = live(scoped(conn, p), ~p"/users/#{bob.id}")
+      refute has_element?(lv, "#user-key-form")
+      refute has_element?(lv, "#user-toggle")
+      assert has_element?(lv, "#user-read-only")
+      [key] = Ssm.Users.list_keys(user_id: bob.id)
+      assert render_click(lv, "key-delete", %{"id" => "#{key.id}"}) =~ "outside your scope"
+      assert Ssm.Users.list_keys(user_id: bob.id) == [key]
+    end
+
     for path <- @host_bearing do
       test "#{path} shows in-scope host data", %{conn: conn, provider: p} do
         {:ok, lv, html} = live(scoped(conn, p), unquote(path))
