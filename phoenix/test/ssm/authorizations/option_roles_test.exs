@@ -1,11 +1,11 @@
 defmodule Ssm.Authorizations.OptionRolesTest do
   @moduledoc """
-  Permissive authorized_keys options (`environment`, `cert-authority`,
-  `user-rc`, `permitopen`/`permitlisten`, the re-enabling `pty`,
+  Permissive authorized_keys options (`environment`, `user-rc`, `permitopen`/`permitlisten`, the re-enabling `pty`,
   `port-forwarding`, `agent-forwarding`, `X11-forwarding`, `tunnel`, and
   `no-touch-required`) are admin-only on the web UI paths (the scoped
   context functions). Operators may set restrictive options only. The
-  scope-less API path is unchanged.
+  scope-less API path is unchanged. `cert-authority` and `principals` are
+  not typed at all any more (`Ssm.CertsTest`).
   """
 
   use Ssm.DataCase
@@ -18,7 +18,6 @@ defmodule Ssm.Authorizations.OptionRolesTest do
 
   @permissive [
     ~s(environment="A=b"),
-    "cert-authority",
     "user-rc",
     ~s(permitopen="db:5432"),
     ~s(permitlisten="8080"),
@@ -32,7 +31,7 @@ defmodule Ssm.Authorizations.OptionRolesTest do
 
   @restrictive ~s(restrict,no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding,) <>
                  ~s(no-user-rc,from="10.0.0.0/8",command="/bin/true",expiry-time="20300101",) <>
-                 ~s(verify-required,principals="ops")
+                 ~s(verify-required)
 
   defp attrs(options) do
     %{user_id: user_fixture().id, host_id: host_fixture().id, login: "deploy", options: options}

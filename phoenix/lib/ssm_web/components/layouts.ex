@@ -196,7 +196,12 @@ defmodule SsmWeb.Layouts do
     ]
 
     if match?(%{role: "admin"}, user),
-      do: items ++ [{"API tokens", ~p"/settings/api-tokens", "hero-link", :api_tokens}],
+      do:
+        items ++
+          [
+            {"Certificates", ~p"/cert-authorities", "hero-identification", :cert_authorities},
+            {"API tokens", ~p"/settings/api-tokens", "hero-link", :api_tokens}
+          ],
       else: items
   end
 

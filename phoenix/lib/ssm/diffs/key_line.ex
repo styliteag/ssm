@@ -7,16 +7,24 @@ defmodule Ssm.Diffs.KeyLine do
   type, key material, comment or options holds a control character, or
   whose options fail `Ssm.Authorizations.Options.validate/1`, is never
   rendered — even when it predates the input validation.
+
+  A certificate authority's row (`kind: "ca"`) is written as
+  `cert-authority,principals="…"[,<options>] <key>` (`Ssm.Certs.Principals`)
+  and in no other form: without valid principals it is refused, so a CA key
+  never lands as a plain key line.
   """
 
   alias Ssm.Authorizations.Options
+  alias Ssm.Certs.Principals
   alias Ssm.ControlChars
 
   @type entry :: %{
           required(:key_type) => String.t(),
           required(:key_base64) => String.t(),
           required(:name) => String.t() | nil,
-          required(:options) => String.t() | nil
+          required(:options) => String.t() | nil,
+          optional(:kind) => String.t() | nil,
+          optional(:principals) => [String.t()] | nil
         }
 
   @doc """
@@ -32,12 +40,26 @@ defmodule Ssm.Diffs.KeyLine do
       without options)
     * `{:error, :control_chars}` — in the key type or material: never
       written in any form
+    * `{:error, :ca_principals}` — a certificate authority's row without
+      valid principals, or with own options that fail today's rules: never
+      written in any form
   """
   @spec render(entry()) ::
           {:ok, String.t()}
           | {:ok, String.t(), :comment_dropped}
-          | {:error, :control_chars | :invalid_options}
-  def render(%{key_type: type, key_base64: base64, name: name, options: options}) do
+          | {:error, :control_chars | :invalid_options | :ca_principals}
+  def render(%{kind: "ca", options: options} = entry) do
+    with :ok <- Options.validate(options),
+         {:ok, ca_options} <- Principals.options(Map.get(entry, :principals), options) do
+      render_line(%{entry | options: ca_options})
+    else
+      _invalid -> {:error, :ca_principals}
+    end
+  end
+
+  def render(entry), do: render_line(entry)
+
+  defp render_line(%{key_type: type, key_base64: base64, name: name, options: options}) do
     cond do
       ControlChars.present?(type) or ControlChars.present?(base64) ->
         {:error, :control_chars}

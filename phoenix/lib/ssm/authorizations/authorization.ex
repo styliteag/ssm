@@ -10,18 +10,26 @@ defmodule Ssm.Authorizations.Authorization do
   `grant_id` is set on rows expanded from a grant (`Ssm.Grants.Expansion`,
   ADR-0012 §5): such rows are read-only and follow the grant; nil marks a
   manual row. Never cast from user input.
+
+  `principals` (sorted list, `Ssm.Certs.Principals`) is set on the rows of
+  a certificate authority only; whether a row needs or may carry them is
+  the context's check (`Ssm.Certs.Access`).
   """
 
   use Ecto.Schema
   import Ecto.Changeset
 
   alias Ssm.Authorizations.{Login, Options}
+  alias Ssm.Certs.Principals
   alias Ssm.ControlChars
+
+  @type t :: %__MODULE__{}
 
   schema "authorization" do
     field :login, :string
     field :options, :string
     field :comment, :string
+    field :principals, {:array, :string}
 
     belongs_to :host, Ssm.Hosts.Host
     belongs_to :user, Ssm.Users.User
@@ -45,7 +53,14 @@ defmodule Ssm.Authorizations.Authorization do
 
   defp base_changeset(authorization, attrs) do
     authorization
-    |> cast(attrs, [:host_id, :user_id, :login, :options, :comment])
+    |> cast(attrs, [:host_id, :user_id, :login, :options, :comment, :principals])
+    |> update_change(:principals, &Principals.normalize/1)
+    |> validate_change(:principals, fn :principals, names ->
+      case Principals.validate(names) do
+        :ok -> []
+        {:error, message} -> [principals: message]
+      end
+    end)
     |> validate_required([:host_id, :user_id, :login])
     |> validate_length(:login, min: 1, max: 255)
     |> ControlChars.validate([:login, :comment])

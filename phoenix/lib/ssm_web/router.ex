@@ -175,6 +175,7 @@ defmodule SsmWeb.Router do
       live "/diff", DiffLive
       live "/activities", ActivitiesLive
       live "/settings/api-tokens", ApiTokensLive
+      live "/cert-authorities", CertAuthoritiesLive
     end
   end
 

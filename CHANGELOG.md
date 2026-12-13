@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- SSH user certificates: a new admin page "Certificates" holds certificate authorities (the CA's
+  public key, shown with its SHA256 fingerprint before it is saved) and a catalog of principals.
+  On the Access page an admin grants an authority access to a host and login, single or in bulk,
+  and ticks the principals; ssm then writes `cert-authority,principals="a,b" <CA key> <name>` at
+  the next sync. Everyone who holds a certificate of that authority with one of the principals
+  may log in there. A login other than root shows a warning, because a principal admits a whole
+  group.
+- Removing a principal from an access entry marks the host "revocation pending", like every
+  other change that takes access away.
+
+### Changed
+
+- `cert-authority` and `principals` can no longer be typed into the authorized_keys options of
+  an access entry, in the web UI or through `/api/v2` (422 `VALIDATION_FAILED`): grant a
+  certificate authority and choose its principals instead. Stored entries that carry them keep
+  working.
+- A certificate authority cannot hold a normal key, be split or merged, or get a customer/group
+  grant; its key cannot be moved or deleted (delete the authority instead).
+
 ## [4.18.3] - 2026-12-09
 
 ### Fixed

@@ -62,6 +62,8 @@ defmodule Ssm.Users.BulkOps do
   least one key must remain with the original user.
   """
   @spec split_user(User.t(), String.t(), [integer()]) :: {:ok, split_result()} | {:error, term()}
+  def split_user(%User{kind: "ca"}, _new_username, _key_ids), do: {:error, :cert_authority}
+
   def split_user(%User{} = user, new_username, key_ids) when is_list(key_ids) do
     key_ids = Enum.uniq(key_ids)
 
@@ -164,13 +166,19 @@ defmodule Ssm.Users.BulkOps do
   options. nil and "" count as the same.
   """
   @spec merge_users([User.t()], User.t() | map()) :: {:ok, merge_result()} | {:error, term()}
-  def merge_users(users, %User{} = target) do
+  def merge_users(users, target) when is_list(users) do
+    if Enum.any?([target | users], &User.ca?/1),
+      do: {:error, :cert_authority},
+      else: merge_persons(users, target)
+  end
+
+  defp merge_persons(users, %User{} = target) do
     users
     |> Enum.reject(&(&1.id == target.id))
     |> do_merge(Multi.put(Multi.new(), :target, target))
   end
 
-  def merge_users(users, new_user_attrs) when is_map(new_user_attrs) do
+  defp merge_persons(users, new_user_attrs) when is_map(new_user_attrs) do
     do_merge(users, Multi.insert(Multi.new(), :target, User.changeset(%User{}, new_user_attrs)))
   end
 

@@ -12,6 +12,7 @@ defmodule Ssm.Authorizations do
   import Ecto.Query
 
   alias Ssm.Authorizations.{Authorization, ManagedLogin, Options}
+  alias Ssm.Certs.Access, as: CertAccess
   alias Ssm.Diffs.Revocations
   alias Ssm.Grants.Expansion
   alias Ssm.{Repo, Scope}
@@ -114,11 +115,15 @@ defmodule Ssm.Authorizations do
   a host outside it refuses the whole batch: `{:error, :out_of_scope}`, and
   permissive options need `role: "admin"` in `opts` (else `{:error,
   changeset}` with an `:options` error, nothing created).
+  `opts[:principals]` are the certificate principals of the rows (for
+  certificate authorities, admin only).
   """
   @spec bulk_grant(Scope.t(), [integer()], [integer()], String.t(), String.t() | nil, keyword()) ::
           {:ok, %{created: [Authorization.t()], skipped: non_neg_integer()}}
           | {:error, Ecto.Changeset.t() | :out_of_scope}
   def bulk_grant(%Scope{} = scope, user_ids, host_ids, login, options, opts \\ []) do
+    principals = opts[:principals]
+
     cond do
       not Scope.all_in_scope?(scope, host_ids) ->
         {:error, :out_of_scope}
@@ -126,9 +131,18 @@ defmodule Ssm.Authorizations do
       Options.admin_only(options) != [] and opts[:role] != "admin" ->
         {:error, role_error(options)}
 
+      principals not in [nil, []] and opts[:role] != "admin" ->
+        {:error, principals_role_error(principals)}
+
       true ->
-        bulk_grant(user_ids, host_ids, login, options)
+        do_bulk_grant(user_ids, host_ids, login, options, principals)
     end
+  end
+
+  defp principals_role_error(principals) do
+    %Authorization{}
+    |> Ecto.Changeset.change(%{principals: principals})
+    |> CertAccess.validate_role(nil)
   end
 
   defp role_error(options) do
@@ -140,7 +154,10 @@ defmodule Ssm.Authorizations do
   @spec bulk_grant([integer()], [integer()], String.t(), String.t() | nil) ::
           {:ok, %{created: [Authorization.t()], skipped: non_neg_integer()}}
           | {:error, Ecto.Changeset.t()}
-  def bulk_grant(user_ids, host_ids, login, options \\ nil) do
+  def bulk_grant(user_ids, host_ids, login, options \\ nil),
+    do: do_bulk_grant(user_ids, host_ids, login, options, nil)
+
+  defp do_bulk_grant(user_ids, host_ids, login, options, principals) do
     existing = existing_grant_pairs(user_ids, host_ids, login)
     pairs = for user_id <- user_ids, host_id <- host_ids, do: {user_id, host_id}
     new_pairs = Enum.reject(pairs, &MapSet.member?(existing, &1))
@@ -148,7 +165,13 @@ defmodule Ssm.Authorizations do
     Ssm.Grants.transaction(fn ->
       created =
         Enum.map(new_pairs, fn {user_id, host_id} ->
-          attrs = %{user_id: user_id, host_id: host_id, login: login, options: options}
+          attrs = %{
+            user_id: user_id,
+            host_id: host_id,
+            login: login,
+            options: options,
+            principals: principals
+          }
 
           case create_authorization(attrs) do
             {:ok, auth} -> auth
@@ -167,7 +190,7 @@ defmodule Ssm.Authorizations do
   """
   @spec create_authorization(map()) :: {:ok, Authorization.t()} | {:error, Ecto.Changeset.t()}
   def create_authorization(attrs),
-    do: %Authorization{} |> Authorization.changeset(attrs) |> write_managed(&Repo.insert/1)
+    do: %Authorization{} |> changeset(attrs) |> write_managed(&Repo.insert/1)
 
   @doc """
   `create_authorization/1` for a web user: a host outside `scope` is
@@ -179,8 +202,9 @@ defmodule Ssm.Authorizations do
           {:ok, Authorization.t()} | {:error, Ecto.Changeset.t()}
   def create_authorization(%Scope{} = scope, attrs, opts \\ []) do
     %Authorization{}
-    |> Authorization.changeset(attrs)
+    |> changeset(attrs)
     |> Options.validate_role(opts[:role])
+    |> CertAccess.validate_role(opts[:role])
     |> check_scope(scope)
     |> write_managed(&Repo.insert/1)
   end
@@ -201,8 +225,9 @@ defmodule Ssm.Authorizations do
   def update_authorization(%Scope{} = scope, %Authorization{} = auth, attrs, opts) do
     changeset =
       auth
-      |> Authorization.changeset(attrs)
+      |> changeset(attrs)
       |> Options.validate_role(opts[:role])
+      |> CertAccess.validate_role(opts[:role])
       |> check_scope(scope)
 
     if Scope.in_scope?(scope, auth.host_id),
@@ -239,7 +264,7 @@ defmodule Ssm.Authorizations do
     do: {:error, :grant_row}
 
   def update_authorization(%Authorization{} = auth, attrs),
-    do: auth |> Authorization.changeset(attrs) |> write_managed(&Repo.update/1, auth.host_id)
+    do: auth |> changeset(attrs) |> write_managed(&Repo.update/1, auth.host_id)
 
   # an invalid changeset never reaches the DB: no transaction, so a caller's
   # outer transaction is not rolled back by a plain validation error
@@ -287,6 +312,9 @@ defmodule Ssm.Authorizations do
 
       Options.weaker?(old.options, auth.options) ->
         Revocations.mark(old.host_id, "authorization options restricted")
+
+      (old.principals || []) -- (auth.principals || []) != [] ->
+        Revocations.mark(old.host_id, "certificate principals removed")
 
       true ->
         :ok
@@ -422,4 +450,9 @@ defmodule Ssm.Authorizations do
   @spec change_authorization(Authorization.t(), map()) :: Ecto.Changeset.t()
   def change_authorization(%Authorization{} = auth, attrs \\ %{}),
     do: Authorization.changeset(auth, attrs)
+
+  # every write: the row's principals must fit the kind of its SSH user
+  # (a certificate authority needs them, a person takes none)
+  defp changeset(auth, attrs),
+    do: auth |> Authorization.changeset(attrs) |> CertAccess.validate()
 end

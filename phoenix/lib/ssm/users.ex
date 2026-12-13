@@ -241,7 +241,29 @@ defmodule Ssm.Users do
   end
 
   @spec create_key(map()) :: {:ok, UserKey.t()} | {:error, Ecto.Changeset.t()}
-  def create_key(attrs), do: %UserKey{} |> UserKey.changeset(attrs) |> Repo.insert()
+  def create_key(attrs) do
+    changeset = UserKey.changeset(%UserKey{}, attrs)
+
+    if ca?(Ecto.Changeset.get_field(changeset, :user_id)),
+      do: {:error, ca_key_error(changeset)},
+      else: Repo.insert(changeset)
+  end
+
+  # A certificate authority has one key, set when it is created
+  # (`Ssm.Certs.create_ca/1`): no key is added to it, moved into or out of
+  # it, or deleted from it (delete the authority instead).
+  defp ca?(nil), do: false
+
+  defp ca?(user_id),
+    do: Repo.exists?(from u in User, where: u.id == ^user_id and u.kind == "ca")
+
+  defp ca_key_error(changeset),
+    do:
+      Ecto.Changeset.add_error(
+        changeset,
+        :user_id,
+        "is a certificate authority: its key cannot be added, moved or deleted"
+      )
 
   @doc """
   Update a key's name, comment or owner (`UserKey.edit_changeset/2`: key
@@ -252,15 +274,25 @@ defmodule Ssm.Users do
   def update_key(%UserKey{} = key, attrs) do
     changeset = UserKey.edit_changeset(key, attrs)
 
-    if Map.has_key?(changeset.changes, :user_id),
-      do: write_revoking(changeset, &Repo.update/1, [key.user_id], "key moved"),
-      else: Repo.update(changeset)
+    cond do
+      not Map.has_key?(changeset.changes, :user_id) ->
+        Repo.update(changeset)
+
+      ca?(key.user_id) or ca?(changeset.changes.user_id) ->
+        {:error, ca_key_error(changeset)}
+
+      true ->
+        write_revoking(changeset, &Repo.update/1, [key.user_id], "key moved")
+    end
   end
 
   @doc "Delete a key; the owner's hosts are marked \"revocation pending\"."
   @spec delete_key(UserKey.t()) :: {:ok, UserKey.t()} | {:error, Ecto.Changeset.t()}
-  def delete_key(%UserKey{} = key),
-    do: write_revoking(key, &Repo.delete/1, [key.user_id], "key deleted")
+  def delete_key(%UserKey{} = key) do
+    if ca?(key.user_id),
+      do: {:error, key |> Ecto.Changeset.change() |> ca_key_error()},
+      else: write_revoking(key, &Repo.delete/1, [key.user_id], "key deleted")
+  end
 
   @doc """
   `create_key/1` for a web user: the owner must be `writable?/2`, and for

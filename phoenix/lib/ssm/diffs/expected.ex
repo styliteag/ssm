@@ -5,7 +5,8 @@ defmodule Ssm.Diffs.Expected do
 
   Only enabled ssm users count: a disabled user's keys are never expected,
   so a sync removes them. A stored row with control characters in the key
-  is refused (never written); one with a bad comment is written without
+  is refused (never written), and so is a certificate authority's row
+  without valid principals; one with a bad comment is written without
   the comment; a legacy row whose options fail today's rules is kept apart
   (`legacy`) so the caller can keep the host's line of that key.
   """
@@ -67,6 +68,10 @@ defmodule Ssm.Diffs.Expected do
         log(:error, row, where, "control characters in the key; refused")
         %{acc | refused: [%{key_id: row.key_id, reason: "control characters"} | acc.refused]}
 
+      {:error, :ca_principals} ->
+        log(:error, row, where, "certificate authority without valid principals; refused")
+        %{acc | refused: [%{key_id: row.key_id, reason: "no principals"} | acc.refused]}
+
       {:error, :invalid_options} ->
         log(:warning, row, where, "invalid stored options; the host's line is kept")
         %{acc | legacy: [legacy(row) | acc.legacy]}
@@ -102,7 +107,9 @@ defmodule Ssm.Diffs.Expected do
           key_type: k.key_type,
           key_base64: k.key_base64,
           name: k.name,
-          options: a.options
+          options: a.options,
+          kind: u.kind,
+          principals: a.principals
         }
     )
   end

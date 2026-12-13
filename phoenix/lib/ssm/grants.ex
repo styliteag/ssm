@@ -165,12 +165,28 @@ defmodule Ssm.Grants do
 
     cond do
       not changeset.valid? -> {:refused, changeset}
+      ca_grant?(changeset) -> {:refused, ca_error(changeset)}
       # a scoped dimension whose slugs match no customer/group reaches nothing
       [] in [ids.customers, ids.groups] -> {:refused, :out_of_scope}
       not target_in_scope?(ids, changeset) -> {:refused, :out_of_scope}
       true -> insert_and_expand(changeset, actor)
     end
   end
+
+  # a grant row carries no principals, so a certificate authority gets
+  # access per host only (`Ssm.Certs.Access`)
+  defp ca_grant?(changeset) do
+    id = Ecto.Changeset.get_field(changeset, :ssh_user_id)
+    Repo.exists?(from u in Ssm.Users.User, where: u.id == ^id and u.kind == "ca")
+  end
+
+  defp ca_error(changeset),
+    do:
+      Ecto.Changeset.add_error(
+        changeset,
+        :ssh_user_id,
+        "is a certificate authority: grant it access per host on the Access page"
+      )
 
   defp insert_and_expand(changeset, actor) do
     with {:ok, grant} <- Repo.insert(changeset),

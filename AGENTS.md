@@ -265,6 +265,24 @@ with `:role`/`:actor`) also refuse an SSH user holding a grant with admin-only o
 `admin_only_refused`). `test/ssm_web/scope_live_test.exs`
 enumerates every LiveView route: a new page fails the suite until it is classified there.
 
+**Certificate authorities** (`Ssm.Certs`, `Ssm.Certs.Access`, `Ssm.Certs.Principals`, page
+`/cert-authorities` `SsmWeb.CertAuthoritiesLive`, admin only): an SSH user with `user.kind = "ca"`
+(default `person`, never cast from input) holding exactly one immutable key
+(`Certs.create_ca/1`). Its access rows carry `authorization.principals` (JSON list, sorted, 1–32
+names `[a-z0-9][a-z0-9._-]{0,63}` from the catalog table `cert_principals`), and
+`Ssm.Diffs.KeyLine` renders them as `cert-authority,principals="a,b"[,<options>] <key> <name>`; a
+CA row without valid principals is refused (`:ca_principals`, never written in any form, so the CA
+key never lands as a plain key line). Every row write runs `Certs.Access.validate/1` (CA: ≥1
+principal, from the catalog when new or changed; person: none); on the scoped paths only an admin
+writes principals (`Certs.Access.validate_role/2`, `bulk_grant/6` `opts[:principals]`). A new or
+changed `options` value refuses `cert-authority` and `principals`
+(`Options.validate_changeset/1`); stored rows keep rendering. A CA takes no key add/move/delete
+(`Users.create_key/1`, `update_key/2`, `delete_key/1`), no split or merge (`{:error,
+:cert_authority}`), no grant (`Ssm.Grants`: grant rows carry no principals) and is skipped by
+`Ssm.People`. Removed principals mark the host revocation pending. `/api/v2` neither reads nor
+writes `kind` and `principals`. One line per CA and login: lines are identified by key
+(`KeyParser.identity/1`), so several lines of one CA key are not supported.
+
 **Vocabulary** (ADR-0014): *Access* = an SSH user may log in as a login on a host (an `authorization`
 row, page `/access`, `SsmWeb.AuthorizationsLive`); *Grant* = the rule that creates such rows for all hosts of
 a customer or host group (page `/grants`). The UI never says "authorization"; `/authorizations` and its

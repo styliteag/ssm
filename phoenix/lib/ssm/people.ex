@@ -214,7 +214,12 @@ defmodule Ssm.People do
 
   defp users_by_email(email) do
     down = String.downcase(email)
-    Repo.all(from u in User, where: fragment("lower(?)", u.username) == ^down, order_by: u.id)
+    # a certificate authority is never a person's SSH user
+    Repo.all(
+      from u in User,
+        where: fragment("lower(?)", u.username) == ^down and u.kind != "ca",
+        order_by: u.id
+    )
   end
 
   defp shared_keys(nil, _user_ids), do: []
@@ -224,7 +229,11 @@ defmodule Ssm.People do
 
     Repo.all(
       from k in UserKey,
-        where: fragment("lower(?)", k.name) == ^down and k.user_id not in ^user_ids,
+        join: u in User,
+        on: u.id == k.user_id,
+        where:
+          fragment("lower(?)", k.name) == ^down and k.user_id not in ^user_ids and
+            u.kind != "ca",
         order_by: k.id
     )
   end

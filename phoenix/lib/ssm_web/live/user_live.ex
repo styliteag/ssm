@@ -64,6 +64,14 @@ defmodule SsmWeb.UserLive do
             <.icon name="hero-arrow-left" class="size-4" /> SSH users
           </.link>
           <h1 id="user-name" class="text-2xl font-semibold">{@user.username}</h1>
+          <span
+            :if={@user.kind == "ca"}
+            id="user-ca-badge"
+            class="badge badge-info"
+            title="Its key is written as a cert-authority line; manage it on the Certificates page"
+          >
+            certificate authority
+          </span>
           <span :if={!@user.enabled} class="badge badge-error">disabled</span>
           <span :if={@user.comment} class="text-sm opacity-60">{@user.comment}</span>
           <div class="ml-auto flex gap-2">

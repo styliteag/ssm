@@ -38,7 +38,8 @@ defmodule SsmWeb.GrantsLive do
      socket
      |> assign(:filters, filters)
      |> assign(:targets, Grants.targets(scope(socket)))
-     |> assign(:users, Users.list_users())
+     # a certificate authority gets access per host only (`Ssm.Grants`)
+     |> assign(:users, Enum.reject(Users.list_users(), &Ssm.Users.User.ca?/1))
      |> assign(:writer, Grants.writer?(socket.assigns.current_user))
      |> reload()}
   end

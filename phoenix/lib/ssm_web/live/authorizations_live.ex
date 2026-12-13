@@ -64,6 +64,8 @@ defmodule SsmWeb.AuthorizationsLive do
      |> assign(:filter_user_id, parse_id(params["user_id"]))
      |> assign(:filter_host_id, parse_id(params["host_id"]))
      |> assign(:users, Users.list_users())
+     |> assign(:ca_ids, Ssm.Certs.ca_ids())
+     |> assign(:principals, Ssm.Certs.list_principals())
      |> assign(:hosts, Hosts.list_hosts(scope(socket)))
      |> assign(:matrix_login_param, params["login"])
      |> assign(:matrix_opts, AccessMatrix.parse(params))
@@ -128,7 +130,14 @@ defmodule SsmWeb.AuthorizationsLive do
 
       needle ->
         Enum.filter(authorizations, fn auth ->
-          [user_label(auth), host_label(auth), auth.login, auth.options, auth.comment]
+          [
+            user_label(auth),
+            host_label(auth),
+            auth.login,
+            auth.options,
+            auth.comment,
+            Enum.join(auth.principals || [], " ")
+          ]
           |> Enum.any?(&(is_binary(&1) and String.contains?(String.downcase(&1), needle)))
         end)
     end
@@ -378,6 +387,7 @@ defmodule SsmWeb.AuthorizationsLive do
        host_ids: MapSet.new(),
        login: "",
        options: "",
+       principals: [],
        user_search: "",
        host_search: "",
        new_count: 0,
@@ -427,16 +437,26 @@ defmodule SsmWeb.AuthorizationsLive do
   end
 
   def handle_event("bulk-change", %{"bulk" => params}, socket) do
+    principals = params["principals"] |> List.wrap() |> Enum.reject(&(&1 == ""))
+
     {:noreply,
      update_bulk(
        socket,
-       &%{&1 | login: params["login"] || "", options: params["options"] || ""}
+       &%{
+         &1
+         | login: params["login"] || "",
+           options: params["options"] || "",
+           principals: principals
+       }
      )}
   end
 
   def handle_event("bulk-save", _params, socket) do
     %{user_ids: user_ids, host_ids: host_ids, login: login, options: options} =
       socket.assigns.bulk
+
+    # principals only reach the rows while a certificate authority is selected
+    principals = if bulk_ca?(socket.assigns), do: socket.assigns.bulk.principals, else: []
 
     login = String.trim(login)
 
@@ -449,7 +469,7 @@ defmodule SsmWeb.AuthorizationsLive do
 
       true ->
         host_ids = socket |> in_scope_ids(host_ids) |> MapSet.to_list()
-        bulk_save(socket, MapSet.to_list(user_ids), host_ids, login, options)
+        bulk_save(socket, MapSet.to_list(user_ids), host_ids, login, options, principals)
     end
   end
 
@@ -475,6 +495,14 @@ defmodule SsmWeb.AuthorizationsLive do
          |> put_flash(
            :info,
            "Added access: #{cell_label(socket, user_id, host_id, login)}. The key lines reach the host at its next sync."
+         )}
+
+      {:error, %Ecto.Changeset{errors: [{:principals, _} | _]}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "A certificate authority needs principals: use \"Add access\" in the list view."
          )}
 
       {:error, _changeset} ->
@@ -532,14 +560,14 @@ defmodule SsmWeb.AuthorizationsLive do
 
   ## Bulk grant helpers
 
-  defp bulk_save(socket, user_ids, host_ids, login, options) do
+  defp bulk_save(socket, user_ids, host_ids, login, options, principals) do
     case Authorizations.bulk_grant(
            scope(socket),
            user_ids,
            host_ids,
            login,
            presence(options),
-           role(socket)
+           Keyword.put(role(socket), :principals, principals)
          ) do
       {:ok, %{created: created, skipped: skipped}} ->
         log_bulk_grant(socket, login, user_ids, host_ids, created, skipped)
@@ -616,12 +644,43 @@ defmodule SsmWeb.AuthorizationsLive do
   end
 
   defp bulk_grant_error(changeset) do
-    case {changeset.errors[:login], changeset.errors[:options]} do
-      {{message, _}, _} -> "Login #{message}."
-      {nil, {message, _}} -> "Nothing created: options #{message}."
-      {nil, nil} -> "Could not create the access entries — check the form fields."
+    case {changeset.errors[:login], changeset.errors[:options], changeset.errors[:principals]} do
+      {{message, _}, _, _} -> "Login #{message}."
+      {nil, {message, _}, _} -> "Nothing created: options #{message}."
+      {nil, nil, {message, _}} -> "Nothing created: principals: #{message}."
+      {nil, nil, nil} -> "Could not create the access entries — check the form fields."
     end
   end
+
+  # is a certificate authority among the bulk dialog's selected users?
+  defp bulk_ca?(%{bulk: %{user_ids: user_ids}, ca_ids: ca_ids}),
+    do: not MapSet.disjoint?(user_ids, ca_ids)
+
+  # is the SSH user chosen in the access form a certificate authority?
+  defp form_ca?(form, ca_ids) do
+    case form[:user_id].value do
+      id when is_integer(id) -> MapSet.member?(ca_ids, id)
+      id when is_binary(id) -> MapSet.member?(ca_ids, parse_id(id))
+      _none -> false
+    end
+  end
+
+  defp form_principals(form), do: List.wrap(form[:principals].value)
+
+  # a principal admits a whole group: on a login other than root every
+  # member could log in as that account
+  defp personal_login_warning(login) when is_binary(login) do
+    case String.trim(login) do
+      login when login in ["", "root"] ->
+        nil
+
+      login ->
+        "Every member of the chosen groups can log in as #{login}. " <>
+          "Use certificate access on shared accounts only, never on a personal one."
+    end
+  end
+
+  defp personal_login_warning(_login), do: nil
 
   defp log_bulk_grant(socket, login, user_ids, host_ids, created, skipped) do
     Activity.log(%{
@@ -846,7 +905,17 @@ defmodule SsmWeb.AuthorizationsLive do
             <span :if={is_nil(auth.host)} class="font-mono text-sm">{auth.login}</span>
           </:col>
           <:col :let={{_id, auth}} label="Options" sort="options">
-            <span class="font-mono text-xs">{auth.options || "—"}</span>
+            <span
+              :if={auth.principals}
+              id={"principals-#{auth.id}"}
+              class="badge badge-ghost badge-sm whitespace-nowrap"
+              title="Certificate principals: a certificate with one of them may log in"
+            >
+              cert: {Enum.join(auth.principals, ", ")}
+            </span>
+            <span class="font-mono text-xs">
+              {auth.options || if(auth.principals, do: "", else: "—")}
+            </span>
           </:col>
           <:col :let={{_id, auth}} label="Comment" sort="comment">{auth.comment || "—"}</:col>
           <:action :let={{_id, auth}}>
@@ -922,24 +991,48 @@ defmodule SsmWeb.AuthorizationsLive do
             placeholder="e.g. deploy"
             required
           />
+          <.principal_picker
+            :if={form_ca?(@form, @ca_ids)}
+            id="authorization-principals"
+            name="authorization[principals][]"
+            principals={@principals}
+            selected={form_principals(@form)}
+            errors={Enum.map(@form[:principals].errors, &translate_error/1)}
+            warning={personal_login_warning(@form[:login].value)}
+          />
           <.input
             field={@form[:options]}
             type="text"
-            label="authorized_keys options"
+            label={
+              if form_ca?(@form, @ca_ids),
+                do: "Additional restrictions (optional)",
+                else: "authorized_keys options"
+            }
             placeholder={~s(e.g. no-pty,from="10.0.0.0/8")}
           />
           <.input field={@form[:comment]} type="text" label="Comment" />
 
           <div class="modal-action">
             <button type="button" class="btn btn-ghost" phx-click="cancel">Cancel</button>
-            <button type="submit" class="btn btn-primary">
+            <button
+              type="submit"
+              class="btn btn-primary"
+              data-confirm={form_ca?(@form, @ca_ids) && personal_login_warning(@form[:login].value)}
+            >
               {if @editing, do: "Save changes", else: "Add access"}
             </button>
           </div>
         </.form>
       </.modal>
 
-      <.bulk_modal :if={@bulk} bulk={@bulk} users={@users} hosts={@hosts} />
+      <.bulk_modal
+        :if={@bulk}
+        bulk={@bulk}
+        users={@users}
+        hosts={@hosts}
+        ca_ids={@ca_ids}
+        principals={@principals}
+      />
     </Layouts.app>
     """
   end
@@ -1087,7 +1180,56 @@ defmodule SsmWeb.AuthorizationsLive do
     """
   end
 
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :principals, :list, required: true
+  attr :selected, :list, required: true
+  attr :errors, :list, required: true
+  attr :warning, :string, default: nil
+
+  # The principals of a certificate authority's access row: one checkbox per
+  # catalog entry. The empty hidden value keeps the field in the params when
+  # nothing is ticked.
+  defp principal_picker(assigns) do
+    ~H"""
+    <fieldset id={@id} class="space-y-1">
+      <legend class="text-sm font-medium">Certificate principals</legend>
+      <p class="text-xs opacity-70">
+        A certificate of this authority with one of the ticked principals may log in.
+      </p>
+      <input type="hidden" name={@name} value="" />
+      <p :if={@principals == []} class="text-sm opacity-70">
+        The catalog is empty: add principals on the
+        <.link navigate={~p"/cert-authorities"} class="link">Certificate authorities</.link>
+        page.
+      </p>
+      <div class="grid gap-x-4 sm:grid-cols-2">
+        <label :for={principal <- @principals} class="label cursor-pointer justify-start gap-2">
+          <input
+            type="checkbox"
+            class="checkbox checkbox-sm"
+            id={"#{@id}-#{principal.name}"}
+            name={@name}
+            value={principal.name}
+            checked={principal.name in @selected}
+          />
+          <span class="font-mono text-sm">{principal.name}</span>
+          <span :if={principal.description} class="truncate text-xs opacity-60">
+            {principal.description}
+          </span>
+        </label>
+      </div>
+      <p :for={message <- @errors} class="text-sm text-error">{message}</p>
+      <div :if={@warning} id={"#{@id}-warning"} role="alert" class="alert alert-warning text-sm">
+        {@warning}
+      </div>
+    </fieldset>
+    """
+  end
+
   attr :bulk, :map, required: true
+  attr :ca_ids, :any, required: true
+  attr :principals, :list, required: true
   attr :users, :list, required: true
   attr :hosts, :list, required: true
 
@@ -1244,6 +1386,16 @@ defmodule SsmWeb.AuthorizationsLive do
             placeholder={~s(e.g. no-pty,from="10.0.0.0/8")}
           />
         </div>
+
+        <.principal_picker
+          :if={bulk_ca?(assigns)}
+          id="bulk-principals"
+          name="bulk[principals][]"
+          principals={@principals}
+          selected={@bulk.principals}
+          errors={[]}
+          warning={personal_login_warning(@bulk.login)}
+        />
 
         <div
           id="bulk-preview"

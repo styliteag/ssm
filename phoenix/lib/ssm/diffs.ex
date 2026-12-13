@@ -464,8 +464,9 @@ defmodule Ssm.Diffs do
   defp refused_message(refused) do
     ids = refused |> Enum.map(& &1.key_id) |> Enum.uniq() |> Enum.join(", ")
 
-    "refused #{length(refused)} stored key line(s) (control characters in the key; " <>
-      "key id #{ids}) — fix or delete them; all other lines were written"
+    "refused #{length(refused)} stored key line(s) (control characters in the key, or a " <>
+      "certificate authority without principals; key id #{ids}) — fix or delete them; " <>
+      "all other lines were written"
   end
 
   ## Diff building

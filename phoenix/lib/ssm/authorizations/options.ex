@@ -10,6 +10,11 @@ defmodule Ssm.Authorizations.Options do
   parser that disagrees about where a value ends can be tricked into
   accepting a second key), unbalanced quotes, whitespace outside quotes,
   empty entries and every name not on the allow-list.
+
+  `cert-authority` and `principals` stay on the allow-list for stored rows,
+  but a new or changed `options` value may not carry them
+  (`validate_changeset/1`): a certificate authority is an SSH user of its
+  own (`Ssm.Certs`) whose line gets both from the row's principals.
   """
 
   alias Ssm.ControlChars
@@ -28,6 +33,9 @@ defmodule Ssm.Authorizations.Options do
   # options that narrow what a key may do; dropping one widens access
   @restrictions ~w(from command restrict permitopen permitlisten expiry-time principals
                    verify-required)
+
+  # written by ssm for a certificate authority's row, never typed by hand
+  @cert_only ~w(cert-authority principals)
 
   @arity Map.new(@flags, &{String.downcase(&1), :flag})
          |> Map.merge(Map.new(@valued, &{String.downcase(&1), :valued}))
@@ -62,10 +70,24 @@ defmodule Ssm.Authorizations.Options do
   def validate_changeset(changeset) do
     Ecto.Changeset.validate_change(changeset, :options, fn :options, value ->
       case validate(value) do
-        :ok -> []
+        :ok -> typed_cert_options(value)
         {:error, message} -> [options: message]
       end
     end)
+  end
+
+  defp typed_cert_options(value) do
+    case value |> names() |> Enum.filter(&(&1 in @cert_only)) |> Enum.uniq() do
+      [] ->
+        []
+
+      found ->
+        [
+          options:
+            "#{Enum.join(found, ", ")} cannot be typed here: grant access to a " <>
+              "certificate authority and choose its principals"
+        ]
+    end
   end
 
   @doc """

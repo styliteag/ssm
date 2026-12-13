@@ -462,6 +462,9 @@ defmodule SsmWeb.UsersLive do
       "Only an admin may split or merge this SSH user: it holds key options only an " <>
         "admin may set (forwarding, environment, …)."
 
+  defp bulk_error(:cert_authority),
+    do: "A certificate authority cannot be split or merged."
+
   defp bulk_error(:no_keys_selected), do: "Select at least one key to move."
   defp bulk_error(:keys_not_owned), do: "Selected keys no longer belong to this user."
   defp bulk_error(:must_keep_one_key), do: "The original user must keep at least one key."
@@ -611,6 +614,7 @@ defmodule SsmWeb.UsersLive do
               name={row.user.username}
               class="min-w-0 flex-1 truncate font-medium"
             />
+            <span :if={row.user.kind == "ca"} class="badge badge-info badge-sm flex-none">CA</span>
             <span class={[
               "badge badge-sm flex-none",
               (row.user.enabled && "badge-success") || "badge-error"
@@ -666,6 +670,7 @@ defmodule SsmWeb.UsersLive do
           </:col>
           <:col :let={row} label="Username" sort="username">
             <.user_link id={row.id} name={row.user.username} class="font-medium" />
+            <span :if={row.user.kind == "ca"} class="badge badge-info badge-sm flex-none">CA</span>
             <p :if={row.user.comment} class="text-xs opacity-60">{row.user.comment}</p>
           </:col>
           <:col :let={row} label="Status" sort="status">

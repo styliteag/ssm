@@ -22,7 +22,7 @@ defmodule SsmWeb.ScopeLiveTest do
   # catalog (all users, ADR-0012 §3) and must not leak host data either.
   @host_bearing ~w(/dashboard /hosts /access /diff /activities)
   @catalog ~w(/users /keys /grants)
-  @no_host_data ~w(/sign-in /settings/api-tokens)
+  @no_host_data ~w(/sign-in /settings/api-tokens /cert-authorities)
   # one SSH user; host data through the scope, tested below
   @per_user ~w(/users/:id)
 
