@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.8] - 2026-12-13
+
 ### Fixed
 
 - pfSense before 2.7 (e.g. 2.6.0): a sync no longer fails with "not a user in the firewall's
