@@ -7,7 +7,9 @@ defmodule Ssm.Diffs.HostCheck do
     * `logins` – how many logins were compared
     * `drift` – per user and login, `%{"user" => name | nil, "login" => …,
       "missing" => [label], "extra" => [label]}` plus `"blocked"` when a
-      `user_readonly` marker keeps a sync from removing the extra keys; a
+      `user_readonly` marker keeps a sync from removing the extra keys, or
+      `"unmanaged"` (path), `"unmanaged_keys"` (labels) and maybe
+      `"unmanaged_unsafe"` for a file sshd reads that ssm does not manage; a
       label is key type,
       SHA256 fingerprint and comment, never key material (`nil` user: a key
       no ssm user owns)
@@ -36,6 +38,16 @@ defmodule Ssm.Diffs.HostCheck do
 
   @doc "The valid states."
   def states, do: @states
+
+  @doc """
+  True when the check found a file sshd reads keys from that ssm does not
+  manage (drift entry with `"unmanaged"`): a revocation may not reach it.
+  """
+  @spec unmanaged?(t() | nil) :: boolean()
+  def unmanaged?(%__MODULE__{drift: drift}) when is_list(drift),
+    do: Enum.any?(drift, &is_map_key(&1, "unmanaged"))
+
+  def unmanaged?(_check), do: false
 
   @doc """
   The kind of a failed check, for filtering (`Ssm.Ssh.ErrorCode` codes):

@@ -650,7 +650,16 @@ the dev-DB import source (`just import-db`). Without `getent` (busybox) `script.
 (`ENVIRON`, no regex). The listing (`get_ssh_keyfiles <login>…`) enumerates `getent passwd` and also looks
 up each asked login by name — a directory user (LDAP/AD, SSSD without enumerate) is not enumerated;
 diff, sync and `KeyRemoval` ask for theirs (`Diffs.asked_logins/1`: expected + managed logins;
-`Diffs.keyfiles/3` drops `home_state` entries for writes). The host's SSH user is not asked. Known limitations of the `script.sh`
+`Diffs.keyfiles/3` drops `home_state` entries for writes). The host's SSH user is not asked.
+Unmanaged key files: each listed login's entry carries `other_keyfiles` (`[{path, unsafe, keyfile}]`:
+the other `AuthorizedKeysFile` paths of `sshd -T`, global settings only — Match blocks are not
+applied — else OpenSSH's default incl. `authorized_keys2`; `%h %u %U %%` expanded; a link, special
+or hardlinked file, or every file under an unsafe `~/.ssh`, is reported, not read) and
+`keys_command` (`AuthorizedKeysCommand`). `LoginDiff.unmanaged` keeps only their key lines; the diff
+page warns, `/api/v2` notes carry it as kind `note`, `SyncCheck` stores drift entries with
+`unmanaged`/`unmanaged_keys` (labels only), `HostCheck.unmanaged?/1` drives the hosts filter
+`unmanaged`, and such a login keeps "revocation pending" on a clean read. ssm never writes them.
+Not covered: a login with only such a file and no `authorized_keys` is not listed. Known limitations of the `script.sh`
 link checks: without perl and without `/proc` (FreeBSD/pfSense) the read side checks the entry
 before and after it reads, so a user who swaps `authorized_keys` for a link and back in the
 instant of the read could still get one read through it (perl or Linux `/proc` check the opened

@@ -41,7 +41,7 @@ defmodule SsmWeb.HostsLive do
   alias SsmWeb.Layouts
   alias SsmWeb.StatusText
 
-  @filters ~w(active all online offline unknown disabled pending)
+  @filters ~w(active all online offline unknown disabled pending unmanaged)
   @outside_scope HostForm.outside_scope()
 
   @page_size 100
@@ -139,7 +139,7 @@ defmodule SsmWeb.HostsLive do
 
     rows =
       hosts
-      |> Enum.filter(&matches_filter?(filter, &1, statuses[&1.id], pending))
+      |> Enum.filter(&matches_filter?(filter, &1, statuses[&1.id], {pending, stored}))
       |> Enum.filter(&matches?(socket.assigns.q, [&1.name, &1.address, &1.comment, &1.username]))
       |> SsmWeb.TableSort.sort(socket.assigns.sort, host_sorters(socket.assigns, statuses))
 
@@ -178,17 +178,24 @@ defmodule SsmWeb.HostsLive do
   defp host_status(%Host{disabled: true}, _tested, _cached, _stored), do: :disabled
   defp host_status(_host, tested, _cached, _stored), do: tested
 
-  # `pending`: the revocation-pending marks (`Revocations.pending/1`)
-  defp matches_filter?("active", host, _status, _pending), do: not host.disabled
-  defp matches_filter?("all", _host, _status, _pending), do: true
-  defp matches_filter?("online", _host, status, _pending), do: HostStatus.reachable?(status)
-  defp matches_filter?("offline", _host, status, _pending), do: HostStatus.error?(status)
-  defp matches_filter?("unknown", _host, status, _pending), do: status == :unchecked
-  defp matches_filter?("disabled", _host, status, _pending), do: status == :disabled
-  defp matches_filter?("pending", host, _status, pending), do: Map.has_key?(pending, host.id)
+  # `pending`: the revocation-pending marks (`Revocations.pending/1`), and
+  # the stored key checks
+  defp matches_filter?("active", host, _status, _ctx), do: not host.disabled
+  defp matches_filter?("all", _host, _status, _ctx), do: true
+  defp matches_filter?("online", _host, status, _ctx), do: HostStatus.reachable?(status)
+  defp matches_filter?("offline", _host, status, _ctx), do: HostStatus.error?(status)
+  defp matches_filter?("unknown", _host, status, _ctx), do: status == :unchecked
+  defp matches_filter?("disabled", _host, status, _ctx), do: status == :disabled
 
-  defp pill_count(hosts, statuses, pending, filter) do
-    Enum.count(hosts, &matches_filter?(filter, &1, statuses[&1.id], pending))
+  defp matches_filter?("pending", host, _status, {pending, _stored}),
+    do: Map.has_key?(pending, host.id)
+
+  # a file sshd reads keys from that ssm does not manage (last key check)
+  defp matches_filter?("unmanaged", host, _status, {_pending, stored}),
+    do: Ssm.Diffs.HostCheck.unmanaged?(stored[host.id])
+
+  defp pill_count(hosts, statuses, ctx, filter) do
+    Enum.count(hosts, &matches_filter?(filter, &1, statuses[&1.id], ctx))
   end
 
   ## Events
@@ -792,7 +799,8 @@ defmodule SsmWeb.HostsLive do
               {"offline", "Unreachable"},
               {"unknown", "Not checked"},
               {"disabled", "Disabled"},
-              {"pending", "Pending sync"}
+              {"pending", "Pending sync"},
+              {"unmanaged", "Unmanaged key files"}
             ]
           }
           id={"filter-#{filter}"}
@@ -804,7 +812,7 @@ defmodule SsmWeb.HostsLive do
           phx-click="filter"
           phx-value-filter={filter}
         >
-          {label} ({pill_count(@all_hosts, @statuses, @pending_revocations, filter)})
+          {label} ({pill_count(@all_hosts, @statuses, {@pending_revocations, @stored_checks}, filter)})
         </button>
       </div>
 

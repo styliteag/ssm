@@ -26,7 +26,7 @@ defmodule Ssm.Diffs do
   """
 
   alias Ssm.Authorizations.{Login, Options}
-  alias Ssm.Diffs.{Compare, Expected, KeyLine, Revocations}
+  alias Ssm.Diffs.{Compare, Expected, KeyLine, Revocations, SyncCheck}
   alias Ssm.Hosts
   alias Ssm.Hosts.{Host, MachineId}
   alias Ssm.Ssh.{KeyFrom, ScriptRunner}
@@ -60,12 +60,18 @@ defmodule Ssm.Diffs do
               # unknown_login | home_missing | home_unreadable: nothing could
               # be read (an inactive HA node, an unmounted home); not drift
               home_state: nil,
+              # files sshd reads this login's keys from besides
+              # authorized_keys: %{path, unsafe, lines}; not managed by ssm
+              unmanaged: [],
               items: []
   end
 
   defmodule HostDiff do
-    @moduledoc "A host's full diff across every login."
-    defstruct [:host_id, :host_name, :disabled, :read_error, logins: []]
+    @moduledoc """
+    A host's full diff across every login. `keys_command`: sshd's
+    AuthorizedKeysCommand (keys ssm neither sees nor manages), or nil.
+    """
+    defstruct [:host_id, :host_name, :disabled, :read_error, :keys_command, logins: []]
   end
 
   defmodule SyncedLogin do
@@ -105,6 +111,7 @@ defmodule Ssm.Diffs do
          host_name: host.name,
          disabled: host.disabled,
          read_error: read_error,
+         keys_command: Enum.find_value(Map.values(observed), & &1.keys_command),
          logins: logins
        }}
     end
@@ -515,6 +522,7 @@ defmodule Ssm.Diffs do
       readonly_ignored: entry && entry.readonly_ignored,
       read_error: login_read_error(entry, read_error),
       home_state: entry && entry.home_state,
+      unmanaged: unmanaged(entry),
       unsafe: unsafe_text(entry),
       blocked: if(entry && entry.unsafe == "ssh_dir", do: @ssh_dir_blocked),
       items: blocked_by_user_readonly(items, entry)
@@ -534,11 +542,45 @@ defmodule Ssm.Diffs do
 
       l ->
         is_nil(l.read_error) and is_nil(l.home_state) and is_nil(l.unsafe) and
-          is_nil(l.blocked) and not Enum.any?(l.items, &(&1.status == :extra_on_host))
+          is_nil(l.blocked) and not Enum.any?(l.items, &(&1.status == :extra_on_host)) and
+          not unmanaged_access?(l)
     end)
   end
 
   defp clean_read?(_read_error, _logins), do: false
+
+  @doc """
+  True when a login has keys in a file ssm does not manage, or such a file
+  that could not be read (a link): a revocation may not reach that access.
+  """
+  @spec unmanaged_access?(LoginDiff.t()) :: boolean()
+  def unmanaged_access?(%LoginDiff{unmanaged: files}),
+    do: Enum.any?(files, &(&1.unsafe != nil or &1.lines != []))
+
+  @doc "The warning for one file of `LoginDiff.unmanaged` (diff page, `/api/v2` notes)."
+  @spec unmanaged_text(map()) :: String.t()
+  def unmanaged_text(%{path: path, unsafe: nil, lines: lines}),
+    do:
+      "not managed by ssm: #{path} holds #{key_count(length(lines))} that sshd accepts; " <>
+        "a revocation in ssm does not remove them"
+
+  def unmanaged_text(%{path: path, unsafe: unsafe}),
+    do: "not managed by ssm: #{path} (#{unsafe}) was not read; sshd may accept keys from it"
+
+  defp key_count(1), do: "1 key"
+  defp key_count(n), do: "#{n} keys"
+
+  # the other key files sshd reads, with their key lines only (anything else
+  # is dropped: a path in a user's directory could lead to another file); a
+  # file without keys and without problem is left out
+  defp unmanaged(nil), do: []
+
+  defp unmanaged(entry) do
+    for file <- entry.other_keyfiles,
+        lines = file.keyfile |> parse_authorized_keys() |> Enum.filter(&SyncCheck.key_line?/1),
+        file.unsafe != nil or lines != [],
+        do: %{path: file.path, unsafe: file.unsafe, lines: lines}
+  end
 
   @doc "Text for a login whose home is not there (`home_state` of the listing)."
   def home_text("unknown_login"), do: "home not available: the host does not know this login"

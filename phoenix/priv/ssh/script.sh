@@ -664,6 +664,95 @@ get_authorized_keyfile_for() {
     exit 0
 }
 
+# sshd's key sources (`sshd -T`, the global settings: Match blocks are not
+# applied): sshd_key_patterns = the AuthorizedKeysFile patterns, OpenSSH's
+# default when sshd cannot tell, "none" when it reads no file;
+# sshd_keys_command = an AuthorizedKeysCommand, else "". Loaded once.
+sshd_config_load() {
+    [ -z "${sshd_config_loaded:-}" ] || return 0
+    sshd_config_loaded=1
+    sshd_bin=$(command -v sshd 2>/dev/null) || sshd_bin=""
+    if [ -z "${sshd_bin}" ] && [ -x /usr/sbin/sshd ]; then sshd_bin=/usr/sbin/sshd; fi
+    config=""
+    if [ -n "${sshd_bin}" ]; then config=$(bounded "${sshd_bin}" -T 2>/dev/null) || config=""; fi
+    sshd_key_patterns=$(sshd_setting authorizedkeysfile "${config}")
+    [ -n "${sshd_key_patterns}" ] || sshd_key_patterns=".ssh/authorized_keys .ssh/authorized_keys2"
+    sshd_keys_command=$(sshd_setting authorizedkeyscommand "${config}")
+    [ "${sshd_keys_command}" != "none" ] || sshd_keys_command=""
+}
+
+# sshd_setting <name> <sshd -T output>: the value of the first <name> line
+sshd_setting() {
+    printf "%s\n" "$2" | ssm_name="$1" LC_ALL=C awk \
+        '$1 == ENVIRON["ssm_name"] { $1 = ""; sub(/^ +/, ""); print; exit }'
+}
+
+# other_keyfile_paths <login> <home> <uid>: the files sshd reads the login's
+# keys from besides ~/.ssh/authorized_keys, one per line (%h %u %U %%
+# expanded, a relative pattern taken from the home; a pattern with another
+# % token is skipped). No globbing of the patterns (set -f).
+other_keyfile_paths() (
+    [ "${sshd_key_patterns}" != "none" ] || exit 0
+    set -f
+    for pattern in ${sshd_key_patterns}; do
+        path=$(ssm_pattern="${pattern}" ssm_login="$1" ssm_home="$2" ssm_uid="$3" LC_ALL=C awk '
+            BEGIN {
+                p = ENVIRON["ssm_pattern"]; out = ""
+                while ((i = index(p, "%")) > 0) {
+                    out = out substr(p, 1, i - 1); c = substr(p, i + 1, 1)
+                    if (c == "h") out = out ENVIRON["ssm_home"]
+                    else if (c == "u") out = out ENVIRON["ssm_login"]
+                    else if (c == "U") out = out ENVIRON["ssm_uid"]
+                    else if (c == "%") out = out "%"
+                    else exit 1
+                    p = substr(p, i + 2)
+                }
+                out = out p
+                if (substr(out, 1, 1) != "/") out = ENVIRON["ssm_home"] "/" out
+                print out
+            }') || continue
+        [ "${path}" != "$2/${authorized_keys_location}" ] || continue
+        printf "%s\n" "${path}"
+    done
+)
+
+# other_keyfiles_json <login>: a JSON list of the login's other key files
+# that exist, {"path", "unsafe", "keyfile"}. A link, a special file or a
+# file with more than one link is reported (unsafe), never read; so is
+# every file when the login's ~/.ssh is unsafe (a link could lead anywhere).
+other_keyfiles_json() {
+    entry=$(do_getent_passwd "$1") || entry=""
+    printf "["
+    [ -n "${entry}" ] || { printf "]"; return 0; }
+    home=$(printf "%s" "${entry}" | cut -d: -f6)
+    uid=$(printf "%s" "${entry}" | cut -d: -f3)
+    dir_state=$(ssh_dir_unsafe "$1")
+    other_keyfile_paths "$1" "${home}" "${uid}" | {
+        first=true
+        while IFS= read -r path; do
+            [ -e "${path}" ] || [ -h "${path}" ] || continue
+            unsafe=""
+            content=""
+            if [ -n "${dir_state}" ]; then
+                unsafe="${dir_state}"
+            elif [ -h "${path}" ]; then
+                unsafe="symlink"
+            elif [ ! -f "${path}" ]; then
+                unsafe="special"
+            elif ! plain_entry "${path}"; then
+                unsafe="hardlink"
+            else
+                content=$(read_keyfile "${path}") || { content=""; unsafe="race"; }
+            fi
+            if [ "${first}" = true ]; then first=false; else printf ","; fi
+            printf '{"path":"%s","unsafe":"%s","keyfile":"%s"}' \
+                "$(printf "%s" "${path}" | json_escape)" "${unsafe}" \
+                "$(printf "%s" "${content}" | json_escape)"
+        done
+    }
+    printf "]"
+}
+
 # Create a login's missing ~/.ssh as root: 0700 (umask 077), owned by the
 # login's uid/gid from getent. Only inside a home that exists and is no
 # symlink. mkdir never follows a link planted at .ssh (any existing entry
@@ -979,6 +1068,7 @@ home_state() {
 # so an unreachable home never reads as "no keys".
 handle_get_ssh_keyfiles() {
     firewall_load
+    sshd_config_load
     isFirst=true
     printf "["
     for login in "$@"; do
@@ -1035,6 +1125,9 @@ handle_get_ssh_keyfiles() {
 
             # every string field is JSON-escaped (json_escape)
             printf '"sha256":"%s",' "${sha}"
+            # key files ssm does not manage (a key there survives a revocation)
+            printf '"other_keyfiles":%s,' "$(other_keyfiles_json "${login}")"
+            printf '"keys_command":"%s",' "$(printf "%s" "${sshd_keys_command}" | json_escape)"
             printf '"keyfile":"%s"}' "$(printf "%s" "${keyfile}" | json_escape)"
       done
     printf "]"

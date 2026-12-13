@@ -32,7 +32,9 @@ defmodule Ssm.Ssh.ScriptRunner do
       :unsafe,
       :sha256,
       :keyfile,
-      :home_state
+      :home_state,
+      :keys_command,
+      other_keyfiles: []
     ]
 
     @type t :: %__MODULE__{
@@ -44,7 +46,9 @@ defmodule Ssm.Ssh.ScriptRunner do
             unsafe: String.t() | nil,
             sha256: String.t() | nil,
             keyfile: String.t(),
-            home_state: String.t() | nil
+            home_state: String.t() | nil,
+            keys_command: String.t() | nil,
+            other_keyfiles: [%{path: String.t(), unsafe: String.t() | nil, keyfile: String.t()}]
           }
   end
 
@@ -193,9 +197,28 @@ defmodule Ssm.Ssh.ScriptRunner do
       # quotes and newlines arrive decoded; nothing to unescape here.
       keyfile: raw |> Map.get("keyfile", "") |> to_string(),
       # unknown_login | home_missing | home_unreadable: the home is not there
-      home_state: home_state(raw["home_state"])
+      home_state: home_state(raw["home_state"]),
+      # other files sshd reads keys from, and an AuthorizedKeysCommand: ssm
+      # does not manage them, so a key there survives a revocation
+      other_keyfiles: other_keyfiles(raw["other_keyfiles"]),
+      keys_command: blank_to_nil(raw["keys_command"])
     }
   end
+
+  # a malformed item is dropped; a well-formed one keeps its path even when
+  # unread (a link is reported, never read)
+  defp other_keyfiles(items) when is_list(items) do
+    for %{"path" => path} = item <- items,
+        is_binary(path) and path != "",
+        is_binary(Map.get(item, "keyfile", "")),
+        do: %{
+          path: path,
+          unsafe: blank_to_nil(item["unsafe"]),
+          keyfile: Map.get(item, "keyfile", "")
+        }
+  end
+
+  defp other_keyfiles(_items), do: []
 
   defp home_state(value) when value in ~w(unknown_login home_missing home_unreadable), do: value
   defp home_state(_value), do: nil

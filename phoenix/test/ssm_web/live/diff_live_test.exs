@@ -1058,4 +1058,35 @@ defmodule SsmWeb.DiffLiveTest do
       assert has_element?(view, "#managed-logins-modal #managed-login-deploy")
     end
   end
+
+  describe "key files ssm does not manage" do
+    test "keys in authorized_keys2 are shown as a warning, by fingerprint", %{conn: conn} do
+      host = host_fixture()
+
+      stub_keyfiles(host.id, [
+        %{
+          login: "Administrator",
+          has_pragma: true,
+          keyfile: "",
+          keys_command: "/usr/bin/sss_ssh_authorizedkeys",
+          other_keyfiles: [
+            %{
+              path: "/home/Administrator/.ssh/authorized_keys2",
+              unsafe: "",
+              keyfile: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ window_key\n"
+            }
+          ]
+        }
+      ])
+
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_async(view)
+
+      selector = ~s([data-unmanaged="/home/Administrator/.ssh/authorized_keys2"])
+      assert has_element?(view, selector, "1 key that sshd accepts")
+      assert has_element?(view, selector, "(window_key)")
+      refute has_element?(view, selector, "AAAAB3NzaC1yc2EAAAADAQABAAABAQ")
+      assert has_element?(view, "#diff-detail-keys-command", "sss_ssh_authorizedkeys")
+    end
+  end
 end

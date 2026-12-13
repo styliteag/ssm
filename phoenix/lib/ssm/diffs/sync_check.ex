@@ -81,7 +81,11 @@ defmodule Ssm.Diffs.SyncCheck do
   end
 
   defp compared(logins, owners) do
-    drift = Enum.flat_map(logins, &(login_entries(&1, owners) ++ blocked_entry(&1)))
+    drift =
+      Enum.flat_map(
+        logins,
+        &(login_entries(&1, owners) ++ blocked_entry(&1) ++ unmanaged_entries(&1))
+      )
 
     %{
       state: if(drift == [], do: "synced", else: "drift"),
@@ -114,6 +118,48 @@ defmodule Ssm.Diffs.SyncCheck do
 
   defp blocked_entry(%LoginDiff{login: login, blocked: blocked}),
     do: [%{"user" => nil, "login" => login, "missing" => [], "extra" => [], "blocked" => blocked}]
+
+  # keys in a file sshd reads that ssm does not manage (authorized_keys2, a
+  # central key directory): a revocation does not reach them. Labelled like
+  # drift (fingerprint and comment); an unread file (a link) by its problem.
+  defp unmanaged_entries(%LoginDiff{login: login, unmanaged: files}) do
+    for file <- files, file.unsafe != nil or file.lines != [] do
+      %{
+        "user" => nil,
+        "login" => login,
+        "missing" => [],
+        "extra" => [],
+        "unmanaged" => file.path,
+        "unmanaged_keys" => Enum.map(file.lines, &key_label/1)
+      }
+      |> then(&if(file.unsafe, do: Map.put(&1, "unmanaged_unsafe", file.unsafe), else: &1))
+    end
+  end
+
+  @doc """
+  The label of a key line that may start with options (`from="…" ssh-rsa
+  AAAA… comment`): key type, SHA256 fingerprint and comment, never the key.
+  """
+  @spec key_label(String.t()) :: String.t()
+  def key_label(line) do
+    case key_words(line) do
+      nil -> @unparsable
+      key -> label(Enum.join(key, " "))
+    end
+  end
+
+  @doc "True when `line` holds a key type followed by key material (options allowed)."
+  @spec key_line?(String.t()) :: boolean()
+  def key_line?(line), do: key_words(line) != nil
+
+  defp key_words(line) do
+    words = String.split(String.trim(line), ~r/\s+/)
+
+    case Enum.drop_while(words, &(&1 not in UserKey.key_types())) do
+      [_type, _base64 | _] = key -> key
+      _ -> nil
+    end
+  end
 
   # a user_readonly marker keeps the sync from removing these extra keys
   defp with_blocked(entry, group) do

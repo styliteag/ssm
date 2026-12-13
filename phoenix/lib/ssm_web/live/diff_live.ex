@@ -1650,6 +1650,16 @@ defmodule SsmWeb.DiffLive do
             Could not read the host's authorized_keys — the list below is incomplete: {@detail.read_error}
           </div>
 
+          <div
+            :if={@detail && @detail.keys_command}
+            class="alert alert-warning text-sm"
+            id="diff-detail-keys-command"
+          >
+            <.icon name="hero-exclamation-triangle" class="size-4" />
+            sshd also takes keys from an AuthorizedKeysCommand ({@detail.keys_command}): ssm
+            neither sees nor manages them; a revocation in ssm does not reach them.
+          </div>
+
           <div :if={@detail_loading && !@detail} class="flex items-center gap-3 text-sm opacity-70">
             <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
             Reading the host over SSH… a host that does not answer takes up to the SSH timeout.
@@ -1945,6 +1955,20 @@ defmodule SsmWeb.DiffLive do
 
       <div :if={@login.read_error} class="alert alert-warning py-2 text-xs">
         read failed: {@login.read_error}
+      </div>
+
+      <div
+        :for={file <- @login.unmanaged}
+        class="alert alert-error block py-2 text-xs"
+        data-unmanaged={file.path}
+      >
+        <p class="flex items-center gap-1">
+          <.icon name="hero-exclamation-triangle" class="size-4 shrink-0" />
+          {Ssm.Diffs.unmanaged_text(file)}
+        </p>
+        <ul :if={file.lines != []} class="mt-1 ml-5 list-disc font-mono">
+          <li :for={line <- file.lines}>{Ssm.Diffs.SyncCheck.key_label(line)}</li>
+        </ul>
       </div>
 
       <p :if={@login.items == []} class="text-xs opacity-60">No keys expected or present.</p>

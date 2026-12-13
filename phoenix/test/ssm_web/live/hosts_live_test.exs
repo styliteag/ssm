@@ -384,4 +384,29 @@ defmodule SsmWeb.HostsLiveTest do
       assert has_element?(view, "#hosts-#{ok.id} [data-pinned]")
     end
   end
+
+  test "the filter Unmanaged key files lists hosts whose last check found such a file", %{
+    conn: conn
+  } do
+    flagged = host_fixture(%{name: "flagged"})
+    clean = host_fixture(%{name: "clean"})
+
+    diff = fn host, unmanaged ->
+      %Ssm.Diffs.HostDiff{
+        host_id: host.id,
+        host_name: host.name,
+        logins: [%Ssm.Diffs.LoginDiff{login: "Administrator", unmanaged: unmanaged}]
+      }
+    end
+
+    file = %{path: "/home/Administrator/.ssh/authorized_keys2", unsafe: "symlink", lines: []}
+    Ssm.Diffs.HostChecks.record(flagged.id, diff.(flagged, [file]))
+    Ssm.Diffs.HostChecks.record(clean.id, diff.(clean, []))
+
+    {:ok, view, _html} = live(conn, ~p"/hosts")
+    view |> element("#filter-unmanaged") |> render_click()
+
+    assert has_element?(view, "#diff-link-#{flagged.id}")
+    refute has_element?(view, "#diff-link-#{clean.id}")
+  end
 end

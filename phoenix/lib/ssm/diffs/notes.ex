@@ -24,8 +24,12 @@ defmodule Ssm.Diffs.Notes do
       |> Enum.reject(fn {_kind, text} -> is_nil(text) end)
       |> Enum.map(fn {kind, text} -> %{kind: kind, text: text, line: nil} end)
 
-    login_notes ++ Enum.flat_map(login.items, &item_notes/1)
+    login_notes ++ unmanaged_notes(login) ++ Enum.flat_map(login.items, &item_notes/1)
   end
+
+  # a file sshd reads that ssm does not manage (kind "note": no new kind)
+  defp unmanaged_notes(%LoginDiff{unmanaged: files}),
+    do: for(file <- files, do: %{kind: "note", text: Ssm.Diffs.unmanaged_text(file), line: nil})
 
   # Compare.note_extras joins several notes of one item with "; "
   defp item_notes(%KeyDiff{note: nil}), do: []

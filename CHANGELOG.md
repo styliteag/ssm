@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Key files ssm does not manage: sshd also reads keys from `~/.ssh/authorized_keys2` (OpenSSH's
+  default) or from other `AuthorizedKeysFile` paths, and a key there survives a revocation in ssm.
+  Every read now asks sshd (`sshd -T`) which files it uses and reports each such file that holds
+  keys or is a link: the diff page shows a red warning with the keys' fingerprints and comments,
+  the periodic check counts it as drift (so Orbit Monitor shows it), and the hosts list has the
+  filter "Unmanaged key files". An `AuthorizedKeysCommand` is shown on the diff page. ssm does not
+  change these files; take such keys away on the host.
+
 ### Fixed
 
 - Hosts whose users come from a directory (LDAP/AD, e.g. UCS, or SSSD without enumeration): the

@@ -15,6 +15,44 @@ defmodule Ssm.Diffs.SyncCheckTest do
   defp item(status, line), do: %KeyDiff{status: status, line: line}
 
   describe "result/2" do
+    test "keys in a file sshd reads but ssm does not manage are drift, labelled only" do
+      unmanaged = [
+        %{
+          path: "/home/Administrator/.ssh/authorized_keys2",
+          unsafe: nil,
+          lines: [~s(from="10.0.0.1" ) <> @ed25519 <> " windows"]
+        },
+        %{path: "/home/Administrator/.ssh/keys", unsafe: "symlink", lines: []}
+      ]
+
+      d = diff([%{login("Administrator", []) | unmanaged: unmanaged}])
+
+      assert %{state: "drift", drift: [file, link]} = SyncCheck.result(d, %{})
+
+      assert %{"login" => "Administrator", "missing" => [], "extra" => [], "unmanaged" => path} =
+               file
+
+      assert path == "/home/Administrator/.ssh/authorized_keys2"
+      assert [label] = file["unmanaged_keys"]
+      assert label =~ ~r/^ssh-ed25519 SHA256:\S+ \(windows\)$/
+      refute inspect(file) =~ @ed25519_b64
+      assert link["unmanaged"] == "/home/Administrator/.ssh/keys"
+      assert link["unmanaged_unsafe"] == "symlink"
+    end
+
+    test "an unmanaged file without keys is not drift" do
+      unmanaged = [%{path: "/root/.ssh/authorized_keys2", unsafe: nil, lines: []}]
+      d = diff([%{login("root", []) | unmanaged: unmanaged}])
+
+      assert %{state: "synced", drift: []} = SyncCheck.result(d, %{})
+    end
+
+    test "an AuthorizedKeysCommand alone is not drift (its keys are unknown)" do
+      d = %{diff([login("root", [])]) | keys_command: "/usr/bin/sss_ssh_authorizedkeys"}
+
+      assert %{state: "synced", drift: []} = SyncCheck.result(d, %{})
+    end
+
     test "no difference is synced and counts the logins" do
       d = diff([login("root", [item(:present, @ed25519)]), login("deploy", [])])
 
