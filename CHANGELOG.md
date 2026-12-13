@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.1] - 2026-12-13
+
 ### Added
 
 - Access matrix: a click on a certificate authority's cell opens a dialog with the principals.
