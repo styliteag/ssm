@@ -388,7 +388,11 @@ require_once("functions.inc");
 require_once("auth.inc");
 $op = (string)getenv("SSM_FW_OP");
 $name = (string)getenv("SSM_FW_USER");
-$users = config_get_path("system/user", []);
+// config_get_path/config_set_path came with pfSense 2.7; before, the
+// configuration is the global $config
+$users = function_exists("config_get_path")
+    ? config_get_path("system/user", [])
+    : ($config["system"]["user"] ?? []);
 if ($op === "users") {
     foreach ($users as $u) {
         echo ($u["uid"] ?? "") . ":" . ($u["name"] ?? "") . "\n";
@@ -407,7 +411,11 @@ foreach ($users as $i => $u) {
         // the field is base64 of the lines, joined with CRLF as the GUI does
         $keys = str_replace("\n", "\r\n", str_replace("\r", "", (string)getenv("SSM_FW_KEYS")));
         $users[$i]["authorizedkeys"] = base64_encode($keys);
-        config_set_path("system/user", $users);
+        if (function_exists("config_set_path")) {
+            config_set_path("system/user", $users);
+        } else {
+            $config["system"]["user"] = $users;
+        }
         local_user_set($users[$i]);
         write_config("ssm: SSH keys of " . $name);
         exit(0);

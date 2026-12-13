@@ -104,7 +104,8 @@ from their configuration, so on a box with `php` a write (`set_authorized_keyfil
 checks) stores the lines as the keys of the configuration's user with the login's name and uid (one
 exception: login root on pfSense is the uid-0 user, admin; a uid two users share is never mapped)
 through the box's own PHP code, run in `/` (pfSense's include path starts with `.`: never in a
-login's `~/.ssh`); OPNsense then runs `configctl auth sync user`. Only key lines are accepted (`unsafe (firewall_lines)`); the keys read
+login's `~/.ssh`; before 2.7, without `config_get_path`/`config_set_path`, it uses the global
+`$config`); OPNsense then runs `configctl auth sync user`. Only key lines are accepted (`unsafe (firewall_lines)`); the keys read
 back from the configuration (kept and put back on failure) may also hold `#` comment lines; a linked or otherwise
 unsafe `authorized_keys` is refused (the box would write through it; a link put there in the instant
 of the box's write is still followed); the file must end up with exactly the
