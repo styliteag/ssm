@@ -305,7 +305,9 @@ A click on a CA's cell (login view) opens `AccessMatrixComponents.cert_modal/1` 
 (`update_authorization/4`, admin only through `Certs.Access.validate_role/2`) or revoke; the row is
 re-read in the event. Events `matrix-cert-save|matrix-cert-revoke` (write, blocked for viewers). `?view=principals` (`SsmWeb.PrincipalMatrixComponents`)
 is principals x hosts on the same `AccessMatrix.build/6` (rows `%{id: name, username: name}`, one entry per
-principal of a CA row) and sends the same `matrix-params|hide|more` events; `patch_matrix` keeps the view. Editing there (admin, one login,
+principal of a CA row), drawn transposed: hosts are the table rows (bounded by `rows_page`/`rows_max`,
+`matrix-more` axis `rows`), principals the columns (`cols_*`). It sends the same `matrix-params|hide|more` events
+(`hide=rows` still hides principals); `patch_matrix` keeps the view. Editing there (admin, one login,
 CA from `?ca=`, default first by name): `pmatrix-toggle` adds/removes one principal on that CA's row via
 `create_/update_authorization` (re-read in the event); the last principal removed deletes the row
 (`revoke_cell`). Its login list is every access entry's login, counted by principal entries. Totals (hosts per user, users per host) are computed once in `build/6` over

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Access page, Principals view: hosts are now the rows and principals the columns, so all hosts
+  fit (50 at first, "Show more hosts" up to 100) instead of 20–50 hosts side by side.
+
 ## [4.19.10] - 2026-12-13
 
 ### Added

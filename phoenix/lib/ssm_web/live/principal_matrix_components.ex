@@ -1,14 +1,16 @@
 defmodule SsmWeb.PrincipalMatrixComponents do
   @moduledoc """
-  The Access page's principals x hosts matrix (`?view=principals`). In the
+  The Access page's hosts x principals matrix (`?view=principals`). In the
   `all` logins view a cell counts the certificate authorities whose access
   on that host carries the principal. With one login, an admin edits the
   selected authority (`?ca=`): a cell shows whether its access there carries
   the principal and a click (`pmatrix-toggle`) adds or removes it - the
   first principal creates the access, the last one revokes it (asked
   first). The hover names every authority. The data is
-  `SsmWeb.AccessMatrix` with principals as rows; the controls send the user
-  matrix's events (`matrix-params`, `matrix-hide`, `matrix-more`).
+  `SsmWeb.AccessMatrix` with principals as its rows; the table shows them as
+  columns and the hosts as rows (row bounds for hosts, column bounds for
+  principals). The controls send the user matrix's events (`matrix-params`,
+  `matrix-hide`, `matrix-more`).
   """
 
   use SsmWeb, :html
@@ -16,7 +18,6 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   import SsmWeb.PrincipalPicker, only: [personal_login_warning: 1]
 
   alias SsmWeb.AccessMatrix
-  alias SsmWeb.AccessMatrixComponents
 
   attr :matrix, :map, required: true
   attr :opts, :map, required: true
@@ -31,19 +32,21 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   attr :editable, :boolean, default: false
 
   def principal_matrix(assigns) do
-    rows = Enum.take(assigns.matrix.rows, assigns.rows_limit)
-    cols = Enum.take(assigns.matrix.cols, assigns.cols_limit)
+    # hosts are the rows here (more fit down than across), principals the
+    # columns: the host axis uses the row bounds, the principal axis the column bounds
+    principals = Enum.take(assigns.matrix.rows, assigns.cols_limit)
+    hosts = Enum.take(assigns.matrix.cols, assigns.rows_limit)
 
     assigns =
       assign(assigns,
-        grid: grid(assigns, rows, cols),
+        grid: grid(assigns, hosts, principals),
         ca_name: Enum.find_value(assigns.cas, &(&1.id == assigns.ca && &1.username)),
         login_text: if(assigns.login == "all", do: "as any login", else: "as #{assigns.login}"),
-        col_heads: Enum.map(cols, &{&1, Map.get(assigns.matrix.col_totals, &1.id, 0)}),
-        shown_rows: length(rows),
-        shown_cols: length(cols),
-        total_rows: length(assigns.matrix.rows),
-        total_cols: length(assigns.matrix.cols)
+        col_heads: Enum.map(principals, &{&1.id, Map.get(assigns.matrix.row_totals, &1.id, 0)}),
+        shown_hosts: length(hosts),
+        shown_principals: length(principals),
+        total_hosts: length(assigns.matrix.cols),
+        total_principals: length(assigns.matrix.rows)
       )
 
     ~H"""
@@ -64,36 +67,46 @@ defmodule SsmWeb.PrincipalMatrixComponents do
           <thead>
             <tr>
               <th class="sticky left-0 top-0 z-30 w-44 min-w-44 max-w-44 bg-base-200 align-bottom">
-                Principals / Hosts
+                Hosts / Principals
               </th>
               <th
                 class="sticky left-44 top-0 z-30 w-12 min-w-12 bg-base-200 text-center align-bottom"
-                title="Number of hosts per principal"
+                title="Principals given on this host"
               >
-                Hosts
+                Principals
               </th>
-              <AccessMatrixComponents.host_header
-                :for={{host, total} <- @col_heads}
-                host={host}
-                total={total}
-                total_title="Principals given on this host"
-              />
+              <th
+                :for={{name, total} <- @col_heads}
+                id={"pmatrix-col-#{name}"}
+                class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom"
+              >
+                <span class="inline-block max-h-36 truncate whitespace-nowrap font-mono [writing-mode:vertical-rl] rotate-180">
+                  {name}
+                </span>
+                <div class="tabular-nums text-xs opacity-70" title="Number of hosts per principal">
+                  {total}
+                </div>
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr
-              :for={{name, total, cells} <- @grid}
-              id={"pmatrix-row-#{name}"}
+              :for={{host, total, cells} <- @grid}
+              id={"pmatrix-host-#{host.id}"}
               class="hover:bg-base-200"
             >
-              <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 truncate bg-base-100 font-mono font-medium">
-                {name}
+              <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 truncate bg-base-100 font-medium">
+                <.host_link
+                  id={host.id}
+                  name={host.name}
+                  title={"#{host.name} (#{host.address}) — open in the diff viewer"}
+                />
               </th>
               <td class="sticky left-44 z-10 w-12 min-w-12 bg-base-100 text-center tabular-nums text-xs opacity-80">
                 {total}
               </td>
               <td
-                :for={{host, cas, on} <- cells}
+                :for={{name, cas, on} <- cells}
                 class="border border-base-300/50 p-0.5 text-center"
               >
                 <button
@@ -135,15 +148,24 @@ defmodule SsmWeb.PrincipalMatrixComponents do
         :if={@matrix.cols != [] and @matrix.rows != []}
         class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
       >
-        <span class="opacity-70">
-          {@shown_rows} of {@total_rows} principals, {@shown_cols} of {@total_cols} hosts
+        <span id="pmatrix-shown" class="opacity-70">
+          {@shown_hosts} of {@total_hosts} hosts, {@shown_principals} of {@total_principals} principals
         </span>
         <.button
-          :if={@shown_cols < @total_cols and @shown_cols < AccessMatrix.cols_max()}
+          :if={@shown_hosts < @total_hosts and @shown_hosts < AccessMatrix.rows_max()}
+          id="pmatrix-more-hosts"
+          phx-click="matrix-more"
+          phx-value-axis="rows"
+        >
+          Show more hosts
+        </.button>
+        <.button
+          :if={@shown_principals < @total_principals and @shown_principals < AccessMatrix.cols_max()}
+          id="pmatrix-more-principals"
           phx-click="matrix-more"
           phx-value-axis="cols"
         >
-          Show more hosts
+          Show more principals
         </.button>
       </div>
 
@@ -163,15 +185,18 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   end
 
   # plain visible data, as in the user matrix: the template reads no big map;
-  # `on` is whether the selected authority's access there carries the principal
-  defp grid(%{matrix: matrix, sources: sources, ca_rows: ca_rows}, rows, cols) do
-    for %{id: name} <- rows do
+  # one row per host; `on` is whether the selected authority's access there
+  # carries the principal
+  defp grid(%{matrix: matrix, sources: sources, ca_rows: ca_rows}, hosts, principals) do
+    for host <- hosts do
+      given = Map.get(ca_rows, host.id, [])
+
       cells =
-        for host <- cols do
-          {host, Map.get(sources, {name, host.id}, []), name in Map.get(ca_rows, host.id, [])}
+        for %{id: name} <- principals do
+          {name, Map.get(sources, {name, host.id}, []), name in given}
         end
 
-      {name, Map.get(matrix.row_totals, name, 0), cells}
+      {host, Map.get(matrix.col_totals, host.id, 0), cells}
     end
   end
 

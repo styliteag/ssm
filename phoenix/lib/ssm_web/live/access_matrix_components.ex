@@ -296,10 +296,9 @@ defmodule SsmWeb.AccessMatrixComponents do
 
   attr :host, :map, required: true
   attr :total, :integer, required: true
-  attr :total_title, :string, default: "Users with access"
 
-  @doc "A host's column head: the rotated name (links to its sync view) and the total."
-  def host_header(assigns) do
+  # a host's column head: the rotated name (links to its sync view) and the total
+  defp host_header(assigns) do
     ~H"""
     <th class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom">
       <.link
@@ -309,7 +308,7 @@ defmodule SsmWeb.AccessMatrixComponents do
       >
         {@host.name}
       </.link>
-      <div class="tabular-nums text-xs opacity-70" title={@total_title}>{@total}</div>
+      <div class="tabular-nums text-xs opacity-70" title="Users with access">{@total}</div>
     </th>
     """
   end

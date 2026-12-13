@@ -145,7 +145,7 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
   end
 
   describe "principals matrix" do
-    test "rows are principals, columns hosts, a cell names the authorities", %{conn: conn} do
+    test "rows are hosts, columns principals, a cell names the authorities", %{conn: conn} do
       for name <- ~w(ifp level-3), do: {:ok, _} = Certs.create_principal(%{name: name})
       {:ok, ca} = Certs.create_ca(%{name: "sca-user-ca-202612", key_line: @ca_line})
       web = host_fixture(%{name: "web1"})
@@ -161,8 +161,8 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/access?view=principals&login=all")
 
-      assert has_element?(view, "#pmatrix-row-ifp")
-      assert has_element?(view, "#pmatrix-row-level-3")
+      assert has_element?(view, "#pmatrix-col-ifp")
+      assert has_element?(view, "#pmatrix-col-level-3")
       cell = "#pmatrix-cell-level-3-#{web.id}"
       assert has_element?(view, ~s(#{cell}[title*="sca-user-ca-202612"]), "1")
       assert has_element?(view, "#pmatrix-cell-level-3-#{db.id}", "0")
@@ -175,8 +175,21 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
         ~p"/access?#{%{"view" => "principals", "login" => "all", "hide" => "rows"}}"
       )
 
-      refute has_element?(view, "#pmatrix-row-ifp")
-      assert has_element?(view, "#pmatrix-row-level-3")
+      refute has_element?(view, "#pmatrix-col-ifp")
+      assert has_element?(view, "#pmatrix-col-level-3")
+    end
+
+    test "every host fits: hosts page down, up to the row bound", %{conn: conn} do
+      {:ok, _} = Certs.create_principal(%{name: "ifp"})
+      hosts = for i <- 1..60, do: host_fixture(%{name: "h#{String.pad_leading("#{i}", 2, "0")}"})
+
+      {:ok, view, _html} = live(conn, ~p"/access?view=principals&login=all")
+      assert has_element?(view, "#pmatrix-host-#{hd(hosts).id}")
+      refute has_element?(view, "#pmatrix-host-#{List.last(hosts).id}")
+
+      view |> element("#pmatrix-more-hosts") |> render_click()
+      assert has_element?(view, "#pmatrix-host-#{List.last(hosts).id}")
+      refute has_element?(view, "#pmatrix-more-hosts")
     end
 
     test "an admin toggles the selected authority's principals per host", %{conn: conn} do
