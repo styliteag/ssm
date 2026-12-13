@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Access matrix and principals view: the searches sit in the table's top-left corner, next to
+  what they filter (hosts across the top, users or hosts down the side), and stay when nothing
+  matches. The other controls fit on one line; the login list no longer shows counts (in the
+  principals view the number counted principals, not hosts).
+
 ## [4.20.1] - 2026-12-13
 
 ### Changed

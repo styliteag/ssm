@@ -115,6 +115,13 @@ defmodule SsmWeb.AuthorizationsLiveTest do
     assert has_element?(view, "#matrix-row-#{alice.id}")
     refute has_element?(view, "#matrix-row-#{bob.id}")
 
+    # the searches sit in the table's corner and stay when nothing matches
+    view |> element("#matrix-form") |> render_change(%{q: "nobody"})
+    assert has_element?(view, "#matrix-empty")
+    assert has_element?(view, ~s(#matrix-search-rows[value="nobody"]))
+    assert has_element?(view, "#matrix-search-cols")
+    assert patched_params(view)["q"] == "nobody"
+
     view |> element("#matrix-form") |> render_change(%{q: "ali", host: "db"})
 
     assert patched_params(view) == %{
@@ -294,8 +301,8 @@ defmodule SsmWeb.AuthorizationsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/access?view=matrix")
 
       selector = view |> element("#matrix-login") |> render()
-      assert selector =~ "deploy (2)"
-      assert selector =~ "root (1)"
+      # most used login first, no counts in the list
+      assert selector =~ ~r/value="deploy">deploy<.*value="root">root</s
       assert selector =~ ~s(<option selected="" value="root">)
 
       assert has_element?(view, "#matrix-cell-#{alice.id}-#{db.id}.mx-on")

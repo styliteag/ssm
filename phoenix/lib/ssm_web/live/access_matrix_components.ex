@@ -77,72 +77,82 @@ defmodule SsmWeb.AccessMatrixComponents do
 
     ~H"""
     <div id="matrix" class="space-y-3">
-      <.matrix_controls
-        opts={@opts}
-        login={@login}
-        login_accounts={@login_accounts}
-        filtered={@filtered}
-      />
+      <%!-- one form: the searches sit in the table's corner, next to what they filter --%>
+      <form id="matrix-form" phx-change="matrix-params" phx-submit="matrix-params" class="space-y-3">
+        <.matrix_controls
+          opts={@opts}
+          login={@login}
+          login_accounts={@login_accounts}
+          filtered={@filtered}
+        />
 
-      <p :if={@matrix.cols == [] or @matrix.rows == []} id="matrix-empty" class="text-sm opacity-60">
-        {empty_text(@matrix, @filtered)}
-        <.link :if={@filtered} patch={~p"/access?view=matrix&login=#{@login}"} class="link">
-          Clear filters
-        </.link>
-      </p>
+        <p :if={@matrix.cols == [] or @matrix.rows == []} id="matrix-empty" class="text-sm opacity-60">
+          {empty_text(@matrix, @filtered)}
+          <.link :if={@filtered} patch={~p"/access?view=matrix&login=#{@login}"} class="link">
+            Clear filters
+          </.link>
+        </p>
 
-      <div
-        :if={@matrix.cols != [] and @matrix.rows != []}
-        id="matrix-scroll"
-        class="max-h-[75vh] overflow-auto rounded-box border border-base-300"
-        phx-hook="MatrixTitles"
-        data-login={@matrix.mode == :login && @login}
-      >
-        <table class="table table-xs w-auto border-collapse">
-          <thead>
-            <tr>
-              <th class="sticky left-0 top-0 z-30 w-44 min-w-44 max-w-44 bg-base-200 align-bottom">
-                Users / Hosts
-              </th>
-              <th
-                class="sticky left-44 top-0 z-30 w-12 min-w-12 bg-base-200 text-center align-bottom"
-                title="Number of hosts per user"
-              >
-                Hosts
-              </th>
-              <.host_header
-                :for={{host, total} <- @col_heads}
-                host={host}
-                total={total}
-              />
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              :for={{user, total, cells} <- @grid}
-              id={"matrix-row-#{user.id}"}
-              class="hover:bg-base-200"
-            >
-              <.user_header user={user} total={total} />
-              <td
-                :for={{host, count, principals} <- cells}
-                class="border border-base-300/50 p-0.5 text-center"
-              >
-                <.matrix_cell
-                  user={user}
-                  host={host}
-                  count={count}
-                  ca={AccessMatrix.ca?(user)}
-                  principals={principals}
-                  login={@login}
-                  editable={@editable}
-                  mode={@matrix.mode}
+        <div
+          id="matrix-scroll"
+          class="max-h-[75vh] overflow-auto rounded-box border border-base-300"
+          phx-hook="MatrixTitles"
+          data-login={@matrix.mode == :login && @login}
+        >
+          <table class="table table-xs w-auto border-collapse">
+            <thead>
+              <tr>
+                <.corner_search
+                  id="matrix"
+                  cols_name="host"
+                  cols_value={@opts.host}
+                  cols_label="Filter hosts: name, address or customer"
+                  cols_placeholder="Filter hosts"
+                  rows_name="q"
+                  rows_value={@opts.q}
+                  rows_label="Search users"
+                  rows_placeholder="Search users"
                 />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                <th
+                  class="sticky left-44 top-0 z-30 w-12 min-w-12 bg-base-200 text-center align-bottom"
+                  title="Number of hosts per user"
+                >
+                  Hosts
+                </th>
+                <.host_header
+                  :for={{host, total} <- @col_heads}
+                  host={host}
+                  total={total}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                :for={{user, total, cells} <- @grid}
+                id={"matrix-row-#{user.id}"}
+                class="hover:bg-base-200"
+              >
+                <.user_header user={user} total={total} />
+                <td
+                  :for={{host, count, principals} <- cells}
+                  class="border border-base-300/50 p-0.5 text-center"
+                >
+                  <.matrix_cell
+                    user={user}
+                    host={host}
+                    count={count}
+                    ca={AccessMatrix.ca?(user)}
+                    principals={principals}
+                    login={@login}
+                    editable={@editable}
+                    mode={@matrix.mode}
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </form>
 
       <.matrix_position
         :if={@matrix.cols != [] and @matrix.rows != []}
@@ -195,111 +205,131 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :login_accounts, :list, required: true
   attr :filtered, :boolean, required: true
 
-  # line 1: what a cell means (login) and which users and hosts; line 2: how
-  # they are shown. "Clear" only when something narrows the matrix.
+  # one line above the table: what a cell means (login) and how users and
+  # hosts are shown; the searches are in the table's corner (`corner_search/1`).
+  # "Clear" only when something narrows the matrix. Rendered inside the
+  # matrix view's form.
   defp matrix_controls(assigns) do
     ~H"""
-    <form
-      id="matrix-form"
-      phx-change="matrix-params"
-      phx-submit="matrix-params"
-      class="space-y-2"
-    >
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="fieldset w-52">
-          <span class="label mb-1">Access as login</span>
-          <select id="matrix-login" name="login" class="select select-sm w-full">
-            {Phoenix.HTML.Form.options_for_select(login_options(@login_accounts), @login)}
-          </select>
-        </label>
-        <label class="fieldset w-48">
-          <span class="label mb-1">Search users</span>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
+      <label class="flex items-center gap-2">
+        <span class="opacity-70">Access as login</span>
+        <select id="matrix-login" name="login" class="select select-sm w-auto">
+          {Phoenix.HTML.Form.options_for_select(login_options(@login_accounts), @login)}
+        </select>
+      </label>
+      <.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
+        Only users with access
+      </.hide_toggle>
+      <.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
+        Only hosts with access
+      </.hide_toggle>
+      <div class="flex items-center gap-2">
+        <span class="opacity-70">Show</span>
+        <div id="matrix-kind" class="join" role="radiogroup" aria-label="Show SSH users">
           <input
-            type="search"
-            name="q"
-            value={@opts.q}
-            placeholder="Username…"
-            class="input input-sm w-full"
-            phx-debounce="300"
-            autocomplete="off"
+            :for={{label, value} <- kinds()}
+            type="radio"
+            name="kind"
+            value={value}
+            aria-label={label}
+            checked={Atom.to_string(@opts.kind) == value}
+            class="join-item btn btn-xs"
           />
-        </label>
-        <label class="fieldset w-52">
-          <span class="label mb-1">Filter hosts</span>
-          <input
-            type="search"
-            name="host"
-            value={@opts.host}
-            placeholder="Name, address or customer…"
-            class="input input-sm w-full"
-            phx-debounce="300"
-            autocomplete="off"
-          />
-        </label>
-        <.link
-          :if={@filtered}
-          id="matrix-clear"
-          patch={~p"/access?view=matrix&login=#{@login}"}
-          class="btn btn-ghost btn-sm mb-1"
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="opacity-70">Sort</span>
+        <select
+          id="matrix-sort-rows"
+          name="sort_rows"
+          aria-label="Sort users"
+          class="select select-xs w-auto"
         >
-          <.icon name="hero-x-mark" class="size-4" /> Clear filters
-        </.link>
+          {Phoenix.HTML.Form.options_for_select(
+            row_sorts(),
+            sort_value(@opts.row_sort, "user", "row_total")
+          )}
+        </select>
+        <select
+          id="matrix-sort-cols"
+          name="sort_cols"
+          aria-label="Sort hosts"
+          class="select select-xs w-auto"
+        >
+          {Phoenix.HTML.Form.options_for_select(
+            col_sorts(),
+            sort_value(@opts.col_sort, "host", "col_total")
+          )}
+        </select>
       </div>
-      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-        <.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
-          Only users with access
-        </.hide_toggle>
-        <.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
-          Only hosts with access
-        </.hide_toggle>
-        <div class="flex items-center gap-2">
-          <span class="opacity-70">Show</span>
-          <div id="matrix-kind" class="join" role="radiogroup" aria-label="Show SSH users">
-            <input
-              :for={{label, value} <- kinds()}
-              type="radio"
-              name="kind"
-              value={value}
-              aria-label={label}
-              checked={Atom.to_string(@opts.kind) == value}
-              class="join-item btn btn-xs"
-            />
-          </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="opacity-70">Sort</span>
-          <select
-            id="matrix-sort-rows"
-            name="sort_rows"
-            aria-label="Sort users"
-            class="select select-xs w-auto"
-          >
-            {Phoenix.HTML.Form.options_for_select(
-              row_sorts(),
-              sort_value(@opts.row_sort, "user", "row_total")
-            )}
-          </select>
-          <select
-            id="matrix-sort-cols"
-            name="sort_cols"
-            aria-label="Sort hosts"
-            class="select select-xs w-auto"
-          >
-            {Phoenix.HTML.Form.options_for_select(
-              col_sorts(),
-              sort_value(@opts.col_sort, "host", "col_total")
-            )}
-          </select>
-        </div>
-      </div>
-    </form>
+      <.link
+        :if={@filtered}
+        id="matrix-clear"
+        patch={~p"/access?view=matrix&login=#{@login}"}
+        class="btn btn-ghost btn-sm"
+      >
+        <.icon name="hero-x-mark" class="size-4" /> Clear filters
+      </.link>
+    </div>
     """
   end
 
   defp login_options(login_accounts),
     do:
       [{"any login (view only)", "all"}] ++
-        Enum.map(login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
+        Enum.map(login_accounts, fn {login, _count} -> {login, login} end)
+
+  attr :id, :string, required: true, doc: "prefix of the inputs' ids"
+  attr :cols_name, :string, required: true
+  attr :cols_value, :string, required: true
+  attr :cols_label, :string, required: true
+  attr :cols_placeholder, :string, required: true
+  attr :rows_name, :string, required: true
+  attr :rows_value, :string, required: true
+  attr :rows_label, :string, required: true
+  attr :rows_placeholder, :string, required: true
+
+  @doc """
+  The table's top-left cell with the two searches where they act: the
+  column search at the top, next to the column heads (arrow right), the
+  row search at the bottom, above the row names (arrow down). Both are
+  fields of the surrounding form (`matrix-params`).
+  """
+  def corner_search(assigns) do
+    ~H"""
+    <th class="sticky left-0 top-0 z-30 w-44 min-w-44 max-w-44 bg-base-200 align-bottom font-normal">
+      <div class="flex flex-col gap-6 pb-1">
+        <label class="input input-xs w-full" title={@cols_label}>
+          <input
+            id={"#{@id}-search-cols"}
+            type="search"
+            name={@cols_name}
+            value={@cols_value}
+            placeholder={@cols_placeholder}
+            aria-label={@cols_label}
+            phx-debounce="300"
+            autocomplete="off"
+          />
+          <.icon name="hero-arrow-right" class="size-3 shrink-0 opacity-60" />
+        </label>
+        <label class="input input-xs w-full" title={@rows_label}>
+          <input
+            id={"#{@id}-search-rows"}
+            type="search"
+            name={@rows_name}
+            value={@rows_value}
+            placeholder={@rows_placeholder}
+            aria-label={@rows_label}
+            phx-debounce="300"
+            autocomplete="off"
+          />
+          <.icon name="hero-arrow-down" class="size-3 shrink-0 opacity-60" />
+        </label>
+      </div>
+    </th>
+    """
+  end
 
   attr :id, :string, required: true
   attr :axis, :string, required: true
@@ -502,8 +532,9 @@ defmodule SsmWeb.AccessMatrixComponents do
     """
   end
 
-  @doc "`52 users`, or `50 of 300 users` when not all are drawn."
+  @doc "`52 users`, `1 user`, or `50 of 300 users` when not all are drawn (`noun` is plural)."
   def count_text(shown, total, noun) when shown < total, do: "#{shown} of #{total} #{noun}"
+  def count_text(_shown, 1, noun), do: "1 #{String.trim_trailing(noun, "s")}"
   def count_text(_shown, total, noun), do: "#{total} #{noun}"
 
   attr :login, :string, required: true

@@ -319,9 +319,12 @@ rows x columns stay within 6,000 cells (`cell_budget/0`, `config :ssm, :matrix_c
 measured on a prod build: ~0.135 ms load per cell), else a page of rows that fills the budget, and
 "Show more" adds the next. A cell is small on purpose: short `.mx*` classes (app.css), static icons,
 no `title` - hook `MatrixTitles` (app.js) builds the hover text from the row's and column's
-`data-name`. Controls: line 1 login ("Access as login"), user and host search, "Clear
-filters"; line 2 the `hide` toggles (`hide_toggle/1`, buttons with `role="switch"`, outside the
-form's fields), `kind` as segmented radios, both sorts. The template must not read the big `cells` map through an
+`data-name`. One form (`matrix-form`/`pmatrix-form`) holds the
+controls and the table: the searches sit in the table's top-left cell (`corner_search/1`: column
+search at the top, row search at the bottom; inputs `<id>-search-cols|rows`) and stay when nothing
+matches (the table is always drawn); one line above it: login ("Access as login", no counts), the
+`hide` toggles (`hide_toggle/1`, buttons with `role="switch"`), `kind` as segmented radios, both
+sorts, "Clear filters". The template must not read the big `cells` map through an
 assign (change tracking compares it per access: 450 ms at 2,000 x 500) - `grid/4` hands it plain
 visible data. Viewers may send `matrix-params|hide|more` (`SsmWeb.ReadOnly`); `matrix-toggle` is display only.
 

@@ -65,98 +65,110 @@ defmodule SsmWeb.PrincipalMatrixComponents do
 
     ~H"""
     <div id="principal-matrix" class="space-y-3">
-      <.controls opts={@opts} login={@login} login_accounts={@login_accounts} cas={@cas} ca={@ca} />
+      <%!-- one form: the searches sit in the table's corner, next to what they filter --%>
+      <form id="pmatrix-form" phx-change="matrix-params" phx-submit="matrix-params" class="space-y-3">
+        <.controls opts={@opts} login={@login} login_accounts={@login_accounts} cas={@cas} ca={@ca} />
 
-      <p :if={@matrix.cols == [] or @matrix.rows == []} id="pmatrix-empty" class="text-sm opacity-60">
-        {if @matrix.rows == [],
-          do: "No principal matches: add principals on the Certificates page.",
-          else: "No host matches the filters."}
-      </p>
+        <p
+          :if={@matrix.cols == [] or @matrix.rows == []}
+          id="pmatrix-empty"
+          class="text-sm opacity-60"
+        >
+          {if @matrix.rows == [],
+            do: "No principal matches: add principals on the Certificates page.",
+            else: "No host matches the filters."}
+        </p>
 
-      <div
-        :if={@matrix.cols != [] and @matrix.rows != []}
-        class="max-h-[75vh] overflow-auto rounded-box border border-base-300"
-      >
-        <table class="table table-xs w-auto border-collapse">
-          <thead>
-            <tr>
-              <th class="sticky left-0 top-0 z-30 w-44 min-w-44 max-w-44 bg-base-200 align-bottom">
-                Hosts / Principals
-              </th>
-              <th
-                class="sticky left-44 top-0 z-30 w-12 min-w-12 bg-base-200 text-center align-bottom"
-                title="Principals given on this host"
-              >
-                Principals
-              </th>
-              <th
-                :for={{name, total} <- @col_heads}
-                id={"pmatrix-col-#{name}"}
-                class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom"
-              >
-                <span class="inline-block max-h-36 truncate whitespace-nowrap font-mono [writing-mode:vertical-rl] rotate-180">
-                  {name}
-                </span>
-                <div class="tabular-nums text-xs opacity-70" title="Number of hosts per principal">
-                  {total}
-                </div>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              :for={{host, total, cells} <- @grid}
-              id={"pmatrix-host-#{host.id}"}
-              class="hover:bg-base-200"
-            >
-              <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 truncate bg-base-100 font-medium">
-                <.host_link
-                  id={host.id}
-                  name={host.name}
-                  title={"#{host.name} (#{host.address}) — open in the diff viewer"}
+        <div class="max-h-[75vh] overflow-auto rounded-box border border-base-300">
+          <table class="table table-xs w-auto border-collapse">
+            <thead>
+              <tr>
+                <AccessMatrixComponents.corner_search
+                  id="pmatrix"
+                  cols_name="q"
+                  cols_value={@opts.q}
+                  cols_label="Search principals"
+                  cols_placeholder="Search principals"
+                  rows_name="host"
+                  rows_value={@opts.host}
+                  rows_label="Filter hosts: name, address or customer"
+                  rows_placeholder="Filter hosts"
                 />
-              </th>
-              <td class="sticky left-44 z-10 w-12 min-w-12 bg-base-100 text-center tabular-nums text-xs opacity-80">
-                {total}
-              </td>
-              <td
-                :for={{name, cas, on} <- cells}
-                class="border border-base-300/50 p-0.5 text-center"
+                <th
+                  class="sticky left-44 top-0 z-30 w-12 min-w-12 bg-base-200 text-center align-bottom"
+                  title="Principals given on this host"
+                >
+                  Principals
+                </th>
+                <th
+                  :for={{name, total} <- @col_heads}
+                  id={"pmatrix-col-#{name}"}
+                  class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom"
+                >
+                  <span class="inline-block max-h-36 truncate whitespace-nowrap font-mono [writing-mode:vertical-rl] rotate-180">
+                    {name}
+                  </span>
+                  <div class="tabular-nums text-xs opacity-70" title="Number of hosts per principal">
+                    {total}
+                  </div>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                :for={{host, total, cells} <- @grid}
+                id={"pmatrix-host-#{host.id}"}
+                class="hover:bg-base-200"
               >
-                <button
-                  :if={@editable}
-                  id={"pmatrix-cell-#{name}-#{host.id}"}
-                  type="button"
-                  class={[
-                    "btn btn-square btn-xs border-0",
-                    (on && "btn-success bg-success/20 text-success hover:bg-success/40") ||
-                      "btn-ghost text-base-content/25 hover:text-primary"
-                  ]}
-                  phx-click="pmatrix-toggle"
-                  phx-value-principal={name}
-                  phx-value-host-id={host.id}
-                  data-confirm={toggle_confirm(name, host, @ca_name, @login, on)}
-                  title={cell_title(name, host, cas)}
+                <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 truncate bg-base-100 font-medium">
+                  <.host_link
+                    id={host.id}
+                    name={host.name}
+                    title={"#{host.name} (#{host.address}) — open in the diff viewer"}
+                  />
+                </th>
+                <td class="sticky left-44 z-10 w-12 min-w-12 bg-base-100 text-center tabular-nums text-xs opacity-80">
+                  {total}
+                </td>
+                <td
+                  :for={{name, cas, on} <- cells}
+                  class="border border-base-300/50 p-0.5 text-center"
                 >
-                  <.icon :if={on} name="hero-check" class="size-3.5" />
-                  <.icon :if={!on} name="hero-x-mark" class="size-3.5" />
-                </button>
-                <span
-                  :if={!@editable}
-                  id={"pmatrix-cell-#{name}-#{host.id}"}
-                  class={[
-                    "badge badge-sm",
-                    (cas != [] && "badge-success") || "badge-ghost opacity-40"
-                  ]}
-                  title={cell_title(name, host, cas)}
-                >
-                  {length(cas)}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                  <button
+                    :if={@editable}
+                    id={"pmatrix-cell-#{name}-#{host.id}"}
+                    type="button"
+                    class={[
+                      "btn btn-square btn-xs border-0",
+                      (on && "btn-success bg-success/20 text-success hover:bg-success/40") ||
+                        "btn-ghost text-base-content/25 hover:text-primary"
+                    ]}
+                    phx-click="pmatrix-toggle"
+                    phx-value-principal={name}
+                    phx-value-host-id={host.id}
+                    data-confirm={toggle_confirm(name, host, @ca_name, @login, on)}
+                    title={cell_title(name, host, cas)}
+                  >
+                    <.icon :if={on} name="hero-check" class="size-3.5" />
+                    <.icon :if={!on} name="hero-x-mark" class="size-3.5" />
+                  </button>
+                  <span
+                    :if={!@editable}
+                    id={"pmatrix-cell-#{name}-#{host.id}"}
+                    class={[
+                      "badge badge-sm",
+                      (cas != [] && "badge-success") || "badge-ghost opacity-40"
+                    ]}
+                    title={cell_title(name, host, cas)}
+                  >
+                    {length(cas)}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </form>
 
       <div
         :if={@matrix.cols != [] and @matrix.rows != []}
@@ -236,60 +248,34 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   attr :cas, :list, required: true
   attr :ca, :integer, default: nil
 
+  # one line above the table, inside the view's form; the searches are in
+  # the table's corner (`AccessMatrixComponents.corner_search/1`)
   defp controls(assigns) do
     ~H"""
-    <form id="pmatrix-form" phx-change="matrix-params" phx-submit="matrix-params" class="space-y-2">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="fieldset w-52">
-          <span class="label mb-1">Access as login</span>
-          <select id="pmatrix-login" name="login" class="select select-sm w-full">
-            {Phoenix.HTML.Form.options_for_select(
-              [{"any login", "all"}] ++
-                Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end),
-              @login
-            )}
-          </select>
-        </label>
-        <label :if={@cas != []} class="fieldset w-56">
-          <span class="label mb-1">Certificate authority</span>
-          <select id="pmatrix-ca" name="ca" class="select select-sm w-full">
-            {Phoenix.HTML.Form.options_for_select(Enum.map(@cas, &{&1.username, &1.id}), @ca)}
-          </select>
-        </label>
-        <label class="fieldset w-48">
-          <span class="label mb-1">Search principals</span>
-          <input
-            type="search"
-            name="q"
-            value={@opts.q}
-            placeholder="Principal…"
-            class="input input-sm w-full"
-            phx-debounce="300"
-            autocomplete="off"
-          />
-        </label>
-        <label class="fieldset w-52">
-          <span class="label mb-1">Filter hosts</span>
-          <input
-            type="search"
-            name="host"
-            value={@opts.host}
-            placeholder="Name, address or customer…"
-            class="input input-sm w-full"
-            phx-debounce="300"
-            autocomplete="off"
-          />
-        </label>
-      </div>
-      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-        <AccessMatrixComponents.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
-          Only principals in use
-        </AccessMatrixComponents.hide_toggle>
-        <AccessMatrixComponents.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
-          Only hosts with principals
-        </AccessMatrixComponents.hide_toggle>
-      </div>
-    </form>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
+      <label class="flex items-center gap-2">
+        <span class="opacity-70">Access as login</span>
+        <select id="pmatrix-login" name="login" class="select select-sm w-auto">
+          {Phoenix.HTML.Form.options_for_select(
+            [{"any login", "all"}] ++
+              Enum.map(@login_accounts, fn {login, _count} -> {login, login} end),
+            @login
+          )}
+        </select>
+      </label>
+      <label :if={@cas != []} class="flex items-center gap-2">
+        <span class="opacity-70">Certificate authority</span>
+        <select id="pmatrix-ca" name="ca" class="select select-sm w-auto">
+          {Phoenix.HTML.Form.options_for_select(Enum.map(@cas, &{&1.username, &1.id}), @ca)}
+        </select>
+      </label>
+      <AccessMatrixComponents.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
+        Only principals in use
+      </AccessMatrixComponents.hide_toggle>
+      <AccessMatrixComponents.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
+        Only hosts with principals
+      </AccessMatrixComponents.hide_toggle>
+    </div>
     """
   end
 end
