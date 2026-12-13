@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.3] - 2026-12-13
+
 ### Added
 
 - Access page: a new "Principals" view shows principals x hosts. A cell counts the certificate
