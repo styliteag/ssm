@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.0] - 2026-12-13
+
 ### Added
 
 - SSH user certificates: a new admin page "Certificates" holds certificate authorities (the CA's
