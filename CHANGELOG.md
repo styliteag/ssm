@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.10] - 2026-12-13
+
 ### Added
 
 - Key files ssm does not manage: sshd also reads keys from `~/.ssh/authorized_keys2` (OpenSSH's
