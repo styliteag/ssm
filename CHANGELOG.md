@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.20.2] - 2026-12-13
+
 ### Changed
 
 - Access matrix and principals view: the searches sit in the table's top-left corner, next to
