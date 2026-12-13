@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.20.0] - 2026-12-13
+
 ### Changed
 
 - SSH user page: add a key by pasting it (checked as you type), remove keys, and disable or enable
