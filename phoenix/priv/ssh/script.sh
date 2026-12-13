@@ -508,10 +508,13 @@ key_blobs() {
 # True when every non-empty line on stdin is a key line: a known key type
 # followed by its base64 blob (options may stand before it). Anything else
 # must never reach the configuration: an unusable value there locks every
-# key of the user out.
+# key of the user out. With "comments", lines starting with # pass too: the
+# keys from before come from the box itself and may carry them (an old ssm
+# header); putting them back unchanged is safe.
 firewall_lines_ok() {
-    tr -d '\r' | LC_ALL=C awk '
+    tr -d '\r' | ssm_comments="${1:-}" LC_ALL=C awk '
         /^[ \t]*$/ { next }
+        ENVIRON["ssm_comments"] == "comments" && /^[ \t]*#/ { next }
         {
             ok = 0
             for (i = 1; i < NF; i++) {
@@ -580,7 +583,7 @@ firewall_set_keys() {
         exit 1
     fi
     # the keys from before must be fit to be put back
-    if ! printf "%s\n" "${old}" | firewall_lines_ok; then
+    if ! printf "%s\n" "${old}" | firewall_lines_ok comments; then
         echo "Keyfile is unsafe (firewall_lines), aborting: the configuration holds a line that is not a key line."
         exit 1
     fi
