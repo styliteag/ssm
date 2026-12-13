@@ -177,6 +177,26 @@ defmodule SsmWeb.DiffLive do
 
   defp summarize(%HostDiff{} = diff), do: HostStatus.from_sync_status(SyncCheck.status(diff))
 
+  # A login whose home does not exist on the host (an inactive HA node, an
+  # unmounted pool) has nothing to compare; the page puts it aside.
+  defp available_logins(nil), do: []
+  defp available_logins(diff), do: Enum.reject(diff.logins, &home_missing?/1)
+
+  defp unavailable_logins(nil), do: []
+  defp unavailable_logins(diff), do: Enum.filter(diff.logins, &home_missing?/1)
+
+  defp home_missing?(login), do: login.home_state == "home_missing"
+
+  defp unavailable_summary([_one] = logins),
+    do: unavailable_summary(logins, "login without its home")
+
+  defp unavailable_summary(logins), do: unavailable_summary(logins, "logins without their home")
+
+  defp unavailable_summary(logins, noun) do
+    "#{length(logins)} #{noun} on this host (not mounted? inactive HA node?): " <>
+      Enum.map_join(logins, ", ", & &1.login) <> " - nothing to compare, a sync skips them"
+  end
+
   # the page shows root first, then admin (root's name on some appliances),
   # then the rest by name; Ssm.Diffs keeps its plain name order (API, sync)
   defp display_order(logins), do: Enum.sort_by(logins, &{login_rank(&1.login), &1.login})
@@ -1340,143 +1360,36 @@ defmodule SsmWeb.DiffLive do
             </button>
           </div>
 
-          <div
-            :for={login <- (@detail && @detail.logins) || []}
-            data-login={login.login}
-            class="space-y-1"
+          <.login_diff
+            :for={login <- available_logins(@detail)}
+            login={login}
+            keyfiles={@keyfiles}
+            current_user={@current_user}
+            selected={@selected}
+            syncing={@syncing}
+            host_auths={@host_auths}
+            key_owners={@key_owners}
+          />
+
+          <details
+            :if={unavailable_logins(@detail) != []}
+            id="unavailable-logins"
+            class="rounded-box border border-base-300 px-3 py-2"
           >
-            <div class="flex items-center gap-2 pt-2">
-              <.icon name="hero-user-circle" class="size-4 opacity-70" />
-              <span class="font-mono text-sm font-medium">{login.login}</span>
-              <span :if={login.has_pragma} class="badge badge-ghost badge-xs">managed</span>
-              <span :if={login.readonly_condition} class="badge badge-error badge-xs">
-                readonly: {login.readonly_condition}
-              </span>
-              <span :if={login.readonly_ignored} class="badge badge-warning badge-xs">
-                ignored: {login.readonly_ignored}
-              </span>
-              <span :if={login.unsafe} class="badge badge-warning badge-xs">{login.unsafe}</span>
-              <span :if={login.blocked} class="badge badge-error badge-xs">{login.blocked}</span>
-              <button
-                :if={@keyfiles[login.login]}
-                id={"copy-keyfile-#{login.login}"}
-                type="button"
-                class="btn btn-ghost btn-xs"
-                phx-hook="CopyToClipboard"
-                data-copy={@keyfiles[login.login]}
-                title={"Copy the authorized_keys a sync would write for #{login.login}"}
-                aria-label={"Copy the authorized_keys a sync would write for #{login.login}"}
-              >
-                <.icon name="hero-clipboard-document" class="size-4 [[data-copied]_&]:hidden" />
-                <.icon
-                  name="hero-check"
-                  class="hidden size-4 text-success [[data-copied]_&]:inline-block"
-                /> Copy authorized_keys
-              </button>
-              <button
-                :if={
-                  login.home_state == "unknown_login" and @current_user.role == "admin" and
-                    not @selected.disabled and not @syncing
-                }
-                id={"remove-login-#{login.login}"}
-                type="button"
-                class="btn btn-ghost btn-xs text-error"
-                phx-click="remove-login"
-                phx-value-login={login.login}
-                data-confirm={remove_login_confirm(@selected, login.login, @host_auths)}
-                title={"Delete #{login.login}'s access entries on this host and stop managing it"}
-                aria-label={"Delete #{login.login}'s access entries on this host and stop managing it"}
-              >
-                <.icon name="hero-user-minus" class="size-4" /> Remove login from host
-              </button>
-            </div>
-
-            <div :if={login.read_error} class="alert alert-warning py-2 text-xs">
-              read failed: {login.read_error}
-            </div>
-
-            <p :if={login.items == []} class="text-xs opacity-60">No keys expected or present.</p>
-
-            <div
-              :for={{owner, entries} <- item_groups(login.items, @key_owners)}
-              data-owner={(owner && owner.username) || ""}
-              class="space-y-1"
-            >
-              <div class="flex items-center gap-1 px-1 pt-1 text-xs opacity-70">
-                <.icon name="hero-user" class="size-3.5" />
-                <span :if={owner} class="font-medium">{owner.username}</span>
-                <span :if={!owner}>No SSH user (ssm's own key, unknown keys)</span>
-                <span>· {length(entries)} {if length(entries) == 1, do: "key", else: "keys"}</span>
-              </div>
-              <ul class="space-y-1 border-l-2 border-base-300 pl-2">
-                <li
-                  :for={{item, index} <- entries}
-                  class="flex items-center gap-2 rounded bg-base-100 px-2 py-1"
-                >
-                  <.item_badge status={item.status} />
-                  <code
-                    id={"key-line-#{login.login}-#{index}"}
-                    class="min-w-0 truncate font-mono text-xs"
-                    title={item.line}
-                  >
-                    {short_key_line(item.line)}
-                  </code>
-                  <.key_owner
-                    key={line_key(item.line, @key_owners)}
-                    auth={owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)}
-                    login={login.login}
-                    index={index}
-                  />
-                  <button
-                    id={"copy-line-#{login.login}-#{index}"}
-                    type="button"
-                    class="btn btn-ghost btn-xs flex-none"
-                    phx-hook="CopyToClipboard"
-                    data-copy={item.line}
-                    title="Copy the full key line"
-                    aria-label="Copy the full key line"
-                  >
-                    <.icon name="hero-clipboard" class="size-4 [[data-copied]_&]:hidden" />
-                    <.icon
-                      name="hero-check"
-                      class="hidden size-4 text-success [[data-copied]_&]:inline-block"
-                    />
-                  </button>
-                  <span
-                    :if={item.note}
-                    class="badge badge-ghost badge-sm shrink-0 whitespace-nowrap"
-                  >
-                    {item.note}
-                  </span>
-                  <button
-                    :if={
-                      item.status != :extra_on_host and not @syncing and
-                        revocable?(
-                          owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)
-                        )
-                    }
-                    id={"revoke-#{login.login}-#{index}"}
-                    class="btn btn-ghost btn-xs ml-auto flex-none text-error"
-                    phx-click="remove-user-open"
-                    phx-value-id={
-                      owner_auth(line_key(item.line, @key_owners), login.login, @host_auths).id
-                    }
-                    title="Remove this SSH user's access to this login (shows every key it holds here)"
-                    aria-label="Remove this SSH user's access to this login (shows every key it holds here)"
-                  >
-                    <.icon name="hero-user-minus" class="size-4" />
-                    Remove {line_key(item.line, @key_owners).user.username}
-                  </button>
-                  <.extra_key_actions
-                    :if={item.status == :extra_on_host and not @selected.disabled}
-                    info={extra_key_info(item.line, @key_owners)}
-                    login={login.login}
-                    index={index}
-                  />
-                </li>
-              </ul>
-            </div>
-          </div>
+            <summary class="cursor-pointer text-sm opacity-80">
+              {unavailable_summary(unavailable_logins(@detail))}
+            </summary>
+            <.login_diff
+              :for={login <- unavailable_logins(@detail)}
+              login={login}
+              keyfiles={@keyfiles}
+              current_user={@current_user}
+              selected={@selected}
+              syncing={@syncing}
+              host_auths={@host_auths}
+              key_owners={@key_owners}
+            />
+          </details>
         </div>
       </section>
 
@@ -1599,6 +1512,151 @@ defmodule SsmWeb.DiffLive do
         </form>
       </.modal>
     </Layouts.app>
+    """
+  end
+
+  attr :login, :map, required: true
+  attr :keyfiles, :map, required: true
+  attr :current_user, :map, required: true
+  attr :selected, :map, required: true
+  attr :syncing, :boolean, required: true
+  attr :host_auths, :map, required: true
+  attr :key_owners, :map, required: true
+
+  # one login of the host's diff: its badges and buttons, then its lines by SSH user
+  defp login_diff(assigns) do
+    ~H"""
+    <div data-login={@login.login} class="space-y-1">
+      <div class="flex items-center gap-2 pt-2">
+        <.icon name="hero-user-circle" class="size-4 opacity-70" />
+        <span class="font-mono text-sm font-medium">{@login.login}</span>
+        <span :if={@login.has_pragma} class="badge badge-ghost badge-xs">managed</span>
+        <span :if={@login.readonly_condition} class="badge badge-error badge-xs">
+          readonly: {@login.readonly_condition}
+        </span>
+        <span :if={@login.readonly_ignored} class="badge badge-warning badge-xs">
+          ignored: {@login.readonly_ignored}
+        </span>
+        <span :if={@login.unsafe} class="badge badge-warning badge-xs">{@login.unsafe}</span>
+        <span :if={@login.blocked} class="badge badge-error badge-xs">{@login.blocked}</span>
+        <button
+          :if={@keyfiles[@login.login]}
+          id={"copy-keyfile-#{@login.login}"}
+          type="button"
+          class="btn btn-ghost btn-xs"
+          phx-hook="CopyToClipboard"
+          data-copy={@keyfiles[@login.login]}
+          title={"Copy the authorized_keys a sync would write for #{@login.login}"}
+          aria-label={"Copy the authorized_keys a sync would write for #{@login.login}"}
+        >
+          <.icon name="hero-clipboard-document" class="size-4 [[data-copied]_&]:hidden" />
+          <.icon
+            name="hero-check"
+            class="hidden size-4 text-success [[data-copied]_&]:inline-block"
+          /> Copy authorized_keys
+        </button>
+        <button
+          :if={
+            @login.home_state == "unknown_login" and @current_user.role == "admin" and
+              not @selected.disabled and not @syncing
+          }
+          id={"remove-login-#{@login.login}"}
+          type="button"
+          class="btn btn-ghost btn-xs text-error"
+          phx-click="remove-login"
+          phx-value-login={@login.login}
+          data-confirm={remove_login_confirm(@selected, @login.login, @host_auths)}
+          title={"Delete #{@login.login}'s access entries on this host and stop managing it"}
+          aria-label={"Delete #{@login.login}'s access entries on this host and stop managing it"}
+        >
+          <.icon name="hero-user-minus" class="size-4" /> Remove login from host
+        </button>
+      </div>
+
+      <div :if={@login.read_error} class="alert alert-warning py-2 text-xs">
+        read failed: {@login.read_error}
+      </div>
+
+      <p :if={@login.items == []} class="text-xs opacity-60">No keys expected or present.</p>
+
+      <div
+        :for={{owner, entries} <- item_groups(@login.items, @key_owners)}
+        data-owner={(owner && owner.username) || ""}
+        class="space-y-1"
+      >
+        <div class="flex items-center gap-1 px-1 pt-1 text-xs opacity-70">
+          <.icon name="hero-user" class="size-3.5" />
+          <span :if={owner} class="font-medium">{owner.username}</span>
+          <span :if={!owner}>No SSH user (ssm's own key, unknown keys)</span>
+          <span>· {length(entries)} {if length(entries) == 1, do: "key", else: "keys"}</span>
+        </div>
+        <ul class="space-y-1 border-l-2 border-base-300 pl-2">
+          <li
+            :for={{item, index} <- entries}
+            class="flex items-center gap-2 rounded bg-base-100 px-2 py-1"
+          >
+            <.item_badge status={item.status} />
+            <code
+              id={"key-line-#{@login.login}-#{index}"}
+              class="min-w-0 truncate font-mono text-xs"
+              title={item.line}
+            >
+              {short_key_line(item.line)}
+            </code>
+            <.key_owner
+              key={line_key(item.line, @key_owners)}
+              auth={owner_auth(line_key(item.line, @key_owners), @login.login, @host_auths)}
+              login={@login.login}
+              index={index}
+            />
+            <button
+              id={"copy-line-#{@login.login}-#{index}"}
+              type="button"
+              class="btn btn-ghost btn-xs flex-none"
+              phx-hook="CopyToClipboard"
+              data-copy={item.line}
+              title="Copy the full key line"
+              aria-label="Copy the full key line"
+            >
+              <.icon name="hero-clipboard" class="size-4 [[data-copied]_&]:hidden" />
+              <.icon
+                name="hero-check"
+                class="hidden size-4 text-success [[data-copied]_&]:inline-block"
+              />
+            </button>
+            <span
+              :if={item.note}
+              class="badge badge-ghost badge-sm shrink-0 whitespace-nowrap"
+            >
+              {item.note}
+            </span>
+            <button
+              :if={
+                item.status != :extra_on_host and not @syncing and
+                  revocable?(owner_auth(line_key(item.line, @key_owners), @login.login, @host_auths))
+              }
+              id={"revoke-#{@login.login}-#{index}"}
+              class="btn btn-ghost btn-xs ml-auto flex-none text-error"
+              phx-click="remove-user-open"
+              phx-value-id={
+                owner_auth(line_key(item.line, @key_owners), @login.login, @host_auths).id
+              }
+              title="Remove this SSH user's access to this login (shows every key it holds here)"
+              aria-label="Remove this SSH user's access to this login (shows every key it holds here)"
+            >
+              <.icon name="hero-user-minus" class="size-4" />
+              Remove {line_key(item.line, @key_owners).user.username}
+            </button>
+            <.extra_key_actions
+              :if={item.status == :extra_on_host and not @selected.disabled}
+              info={extra_key_info(item.line, @key_owners)}
+              login={@login.login}
+              index={index}
+            />
+          </li>
+        </ul>
+      </div>
+    </div>
     """
   end
 

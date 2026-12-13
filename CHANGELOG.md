@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Diff page: logins whose home does not exist on the host (an inactive HA node, an unmounted
+  pool) are put aside in one closed section at the end, "N logins without their home on this
+  host", instead of an orange error and "missing on host" lines each. Open it to see them.
+  Nothing changes in the status (still "in sync") or in a sync (it skips those logins).
+
 ## [4.19.6] - 2026-12-13
 
 ### Fixed

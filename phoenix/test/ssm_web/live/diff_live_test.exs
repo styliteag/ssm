@@ -895,8 +895,12 @@ defmodule SsmWeb.DiffLiveTest do
       key_fixture(owner, %{key_type: "ssh-ed25519", key_base64: blob("ssh-ed25519", 32)})
       authorization_fixture(owner, host, %{login: "blue"})
 
+      # root's access holds no key: an empty file is in sync
+      authorization_fixture(user_fixture(), host, %{login: "root"})
+
       stub_keyfiles(host.id, [
-        %{login: "blue", has_pragma: false, home_state: "home_missing", keyfile: ""}
+        %{login: "blue", has_pragma: false, home_state: "home_missing", keyfile: ""},
+        %{login: "root", has_pragma: true, keyfile: ""}
       ])
 
       {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
@@ -904,6 +908,11 @@ defmodule SsmWeb.DiffLiveTest do
 
       assert render(view) =~ "home not available"
       assert render(view) =~ "inactive HA node"
+      # put aside in one closed section, the logins with a home stay outside it
+      assert has_element?(view, "details#unavailable-logins:not([open]) [data-login=blue]")
+      assert has_element?(view, "#unavailable-logins summary", "1 login without its home")
+      refute has_element?(view, "#unavailable-logins [data-login=root]")
+      assert has_element?(view, "#diff-detail [data-login=root]")
       # nothing to compare there: not "needs sync", not an error
       assert Ssm.Diffs.SyncCheck.status(elem(Ssm.Diffs.host_diff(host.id), 1)) == :synced
     end
