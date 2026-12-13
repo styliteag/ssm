@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.7] - 2026-12-13
+
 ### Changed
 
 - Diff page: logins whose home does not exist on the host (an inactive HA node, an unmounted
