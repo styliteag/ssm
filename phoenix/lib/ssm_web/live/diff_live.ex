@@ -45,6 +45,7 @@ defmodule SsmWeb.DiffLive do
   alias Ssm.Users.KeyParser
   alias Ssm.Users.UserKey
   alias SsmWeb.ErrorText
+  alias SsmWeb.HostKeyDialog
   alias SsmWeb.Layouts
   alias SsmWeb.StatusText
   alias SsmWeb.SyncConfirm
@@ -85,7 +86,7 @@ defmodule SsmWeb.DiffLive do
       |> assign(hosts: hosts, statuses: statuses, checks: checks, syncing: false)
       |> assign(detail: nil, detail_error: nil, detail_loading: false)
       |> assign(key_owners: %{}, host_auths: %{}, keyfiles: %{}, unknown_key: nil)
-      |> assign(remove_user: nil)
+      |> assign(remove_user: nil, host_key: nil, host_key_busy: false)
       |> assign(diff_search: "", diff_sort: nil, diff_filter: "all")
 
     {:ok, socket}
@@ -179,6 +180,13 @@ defmodule SsmWeb.DiffLive do
 
   # A login whose home does not exist on the host (an inactive HA node, an
   # unmounted pool) has nothing to compare; the page puts it aside.
+  # red when the key changed, yellow while it is not pinned
+  defp host_key_button_class({:host_key_changed, _}, _host), do: "btn-error"
+
+  defp host_key_button_class(_status, host) do
+    if Ssm.Hosts.PinState.of(host) == :confirmed, do: "btn-ghost", else: "btn-warning"
+  end
+
   defp available_logins(nil), do: []
   defp available_logins(diff), do: Enum.reject(diff.logins, &home_missing?/1)
 
@@ -252,6 +260,34 @@ defmodule SsmWeb.DiffLive do
     {:noreply,
      socket
      |> assign(detail_loading: false, detail_error: ErrorText.crashed("Reading the host", reason))}
+  end
+
+  # host key dialog: the probe, the pin and the accept run here; the state
+  # transitions are SsmWeb.HostKeyDialog's
+  def handle_async(:host_key_probe, {:ok, result}, socket),
+    do: {:noreply, update_host_key(socket, &HostKeyDialog.after_probe(&1, key_text(result)))}
+
+  def handle_async(:host_key_pin, {:ok, result}, socket),
+    do:
+      {:noreply,
+       finish_host_key(socket, HostKeyDialog.after_pin(socket.assigns.host_key, key_text(result)))}
+
+  def handle_async(:host_key_accept, {:ok, result}, socket) do
+    case HostKeyDialog.after_accept(socket.assigns.host_key, key_text(result)) do
+      {:done, _message} = done ->
+        socket = finish_host_key(socket, done)
+        host = fresh_selected(socket)
+        {:noreply, if(host, do: start_detail_async(socket, host), else: socket)}
+
+      dialog ->
+        {:noreply, finish_host_key(socket, dialog)}
+    end
+  end
+
+  def handle_async(name, {:exit, reason}, socket)
+      when name in [:host_key_probe, :host_key_pin, :host_key_accept] do
+    text = ErrorText.crashed("Asking the host for its key", reason)
+    {:noreply, update_host_key(socket, &%{&1 | state: {:error, text}})}
   end
 
   def handle_async(:remove_login, {:ok, {host, login, result}}, socket) do
@@ -410,6 +446,53 @@ defmodule SsmWeb.DiffLive do
      |> cancel_async(:detail)
      |> assign(detail_loading: false, detail_error: "Reading the host was cancelled.")}
   end
+
+  def handle_event("host-key-open", _params, socket) do
+    case fresh_selected(socket) do
+      %Host{disabled: false} = host ->
+        if admin?(socket), do: {:noreply, open_host_key(socket, host)}, else: {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("host-key-pin", _params, socket) do
+    case host_key_host(socket) do
+      nil ->
+        {:noreply, socket}
+
+      host ->
+        actor = socket.assigns.current_user.actor
+
+        {:noreply,
+         socket
+         |> assign(:host_key_busy, true)
+         |> start_async(:host_key_pin, fn -> Hosts.pin_host_key(host, actor: actor) end)}
+    end
+  end
+
+  def handle_event("host-key-accept", _params, socket) do
+    with %Host{} = host <- host_key_host(socket),
+         {:changed, offered} <- socket.assigns.host_key.state do
+      actor = socket.assigns.current_user.actor
+      fingerprint = offered.fingerprint
+
+      {:noreply,
+       socket
+       |> assign(:host_key_busy, true)
+       |> start_async(:host_key_accept, fn ->
+         Hosts.accept_host_key(host, fingerprint, actor: actor)
+       end)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("host-key-close", _params, socket),
+    do:
+      {:noreply,
+       socket |> cancel_async(:host_key_probe) |> assign(host_key: nil, host_key_busy: false)}
 
   def handle_event("refresh", _params, socket) do
     case fresh_selected(socket) do
@@ -691,6 +774,47 @@ defmodule SsmWeb.DiffLive do
 
   defp fresh_selected(%{assigns: %{selected: %Host{id: id}}} = socket), do: fresh_host(socket, id)
   defp fresh_selected(_socket), do: nil
+
+  ## Host key dialog helpers
+
+  defp open_host_key(socket, host) do
+    dialog = HostKeyDialog.open(host)
+    socket = assign(socket, host_key: dialog, host_key_busy: false)
+
+    if dialog.state == :loading,
+      do: start_async(socket, :host_key_probe, fn -> Hosts.offered_host_key(host) end),
+      else: socket
+  end
+
+  defp admin?(socket), do: socket.assigns.current_user.role == "admin"
+
+  # the selected host, re-read, for an admin and the dialog that is open on it
+  defp host_key_host(%{assigns: %{host_key: %{host_id: id}}} = socket) do
+    case fresh_selected(socket) do
+      %Host{id: ^id, disabled: false} = host -> if(admin?(socket), do: host)
+      _ -> nil
+    end
+  end
+
+  defp host_key_host(_socket), do: nil
+
+  # a changed key keeps its structure, every other failure becomes text
+  defp key_text({:error, {:host_key_changed, _}} = changed), do: changed
+  defp key_text({:error, reason}), do: {:error, format_reason(reason)}
+  defp key_text(ok), do: ok
+
+  defp update_host_key(%{assigns: %{host_key: %{} = dialog}} = socket, fun),
+    do: assign(socket, host_key: fun.(dialog), host_key_busy: false)
+
+  defp update_host_key(socket, _fun), do: socket
+
+  defp finish_host_key(socket, {:done, message}) do
+    socket
+    |> assign(host_key: nil, host_key_busy: false, selected: fresh_selected(socket))
+    |> put_flash(:info, message)
+  end
+
+  defp finish_host_key(socket, dialog), do: assign(socket, host_key: dialog, host_key_busy: false)
 
   ## Allow / assign helpers (database-only; the host is untouched until sync)
 
@@ -1301,6 +1425,15 @@ defmodule SsmWeb.DiffLive do
             </div>
             <div class="flex gap-2">
               <button
+                :if={@current_user.role == "admin" and not @selected.disabled}
+                id="host-key-open"
+                class={["btn btn-sm", host_key_button_class(@statuses[@selected.id], @selected)]}
+                phx-click="host-key-open"
+                title="The host's SSH key: pin it, check it, or accept a changed one"
+              >
+                <.icon name="hero-key" class="size-4" /> Host key
+              </button>
+              <button
                 id="refresh-diff"
                 class="btn btn-ghost btn-sm"
                 phx-click="refresh"
@@ -1392,6 +1525,13 @@ defmodule SsmWeb.DiffLive do
           </details>
         </div>
       </section>
+
+      <HostKeyDialog.host_key_modal
+        :if={@host_key && @selected}
+        dialog={@host_key}
+        host={@selected}
+        busy={@host_key_busy}
+      />
 
       <.modal
         :if={@remove_user}

@@ -948,4 +948,64 @@ defmodule SsmWeb.DiffLiveTest do
       refute Enum.any?(MockClient.calls().exec, &(inspect(&1) =~ "set_authorized_keyfile"))
     end
   end
+
+  describe "host key dialog" do
+    @ed "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDe2nndD7+tlXY2983h/zouDiBPDl6Ni4YtTK7Y5TyuQ"
+    @ed_fp "ssh-ed25519 SHA256:fL66gvwaZdYDdKSZ3NwHakAvwnspoc1Lj5IAqcb4+4Q"
+    @ecdsa "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFcTF9aipgeAMjSyElCBUTSHDTlKCt9j/Rda6GA9o9fdyrrRR0KyMQ4Le+pszUVoysgdLYBJvYZaTVlBPq/Gy4U="
+    @ecdsa_fp "ecdsa-sha2-nistp256 SHA256:lF0rWjfoTUXjkp9k51UM1vcqsjpqOz9XcMLrCCVpnNM"
+
+    defp open_host_key(conn, host) do
+      stub_keyfiles(host.id, [])
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_async(view)
+      view |> element("#host-key-open") |> render_click()
+      render_async(view)
+      view
+    end
+
+    test "an unpinned host is pinned from its own page", %{conn: conn} do
+      host = host_fixture()
+      MockClient.set_host_keys(host.id, [@ed])
+      view = open_host_key(conn, host)
+
+      assert has_element?(view, "#host-key-modal", "not pinned")
+      view |> element("#host-key-pin") |> render_click()
+      html = render_async(view)
+
+      assert html =~ "Host key pinned"
+      refute has_element?(view, "#host-key-modal")
+      assert Ssm.Hosts.get_host(host.id).key_fingerprint == @ed_fp
+    end
+
+    test "a changed key is accepted after typing the new fingerprint's end", %{conn: conn} do
+      host = host_fixture()
+      MockClient.set_host_keys(host.id, [@ecdsa])
+      {:ok, :pinned, _} = Ssm.Hosts.pin_host_key(host)
+      MockClient.set_host_keys(host.id, [@ed])
+
+      view = open_host_key(conn, host)
+      assert has_element?(view, "#host-key-modal", @ecdsa_fp)
+      assert has_element?(view, "#host-key-modal", @ed_fp)
+      assert has_element?(view, ~s(#host-key-accept[data-confirm-type="5IAqcb4+4Q"]))
+
+      view |> element("#host-key-accept") |> render_click()
+      html = render_async(view)
+
+      assert html =~ "Accepted the new host key"
+      assert Ssm.Hosts.get_host(host.id).key_fingerprint == @ed_fp
+      assert "accept_host_key" in Enum.map(Ssm.Activity.list(activity_type: "host"), & &1.action)
+    end
+
+    test "a host that presents its pinned key needs nothing", %{conn: conn} do
+      host = host_fixture()
+      MockClient.set_host_keys(host.id, [@ed])
+      {:ok, :pinned, _} = Ssm.Hosts.pin_host_key(host)
+
+      view = open_host_key(conn, host)
+      assert has_element?(view, "#host-key-modal", "presents the pinned key")
+      refute has_element?(view, "#host-key-accept")
+      refute has_element?(view, "#host-key-pin")
+    end
+  end
 end

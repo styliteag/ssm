@@ -341,7 +341,10 @@ in charge).
 **Host keys** (ADR-0008, `lib/ssm/ssh/host_key*.ex`, `lib/ssm/hosts/host_keys.ex`):
 every connect verifies `host.key_fingerprint`; unpinned hosts are refused.
 `Ssm.Hosts.HostKeys` (`pin/2`, `accept/3`, `pin_all/1`) is the only place that stores
-keys; `probe_host_key/2` on the SSH client is the only trust-on-first-use path.
+keys (`offered/2` only reads); `probe_host_key/2` on the SSH client is the only trust-on-first-use path.
+UI: "Pin host keys now" (hosts page, all hosts) and the diff page's per-host "Host key" dialog
+(`SsmWeb.HostKeyDialog`, admin only, events `host-key-open|pin|accept|close`: pin, or accept a
+changed key after typing the end of the new fingerprint).
 
 **State machines**: a host's status is one tagged value from `Ssm.HostStatus`
 (`lib/ssm/host_status.ex`, pure): `:disabled | :unchecked | :synced | {:drift, missing, extra} |

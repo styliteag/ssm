@@ -7,6 +7,7 @@ defmodule Ssm.Hosts.HostKeys do
       once and its key stored. A pre-seeded or legacy fingerprint is never
       overwritten by TOFU: the probe must present a matching key, which then
       fills the missing public key (and the key type of a bare legacy hash).
+    * `offered/2` — read the key the host presents now, without storing it.
     * `accept/3` — the explicit operator action after a host key changed:
       stores the new key only if the host presents exactly the fingerprint
       the operator confirmed. Audited with old and new fingerprint.
@@ -96,6 +97,27 @@ defmodule Ssm.Hosts.HostKeys do
       _bare -> @legacy_types
     end
   end
+
+  @doc """
+  The key the host presents now (`%{fingerprint, …}` as the probe returns
+  it), for the operator to compare with the pin before `accept/3`. Prefers
+  the pinned key's type; stores and audits nothing.
+  """
+  @spec offered(Host.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def offered(%Host{} = host, opts \\ []) do
+    with :ok <- ensure_enabled(host) do
+      probe(host, opts, prefer: pinned_type(host.key_fingerprint))
+    end
+  end
+
+  defp pinned_type(fingerprint) when is_binary(fingerprint) do
+    case String.split(fingerprint, " ") do
+      [type, _hash] -> type
+      _bare -> nil
+    end
+  end
+
+  defp pinned_type(_fingerprint), do: nil
 
   @doc """
   Accept a changed host key: `fingerprint` is the new fingerprint the

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Diff page (single host): a "Host key" button for admins, red when the host key changed and
+  yellow while it is not pinned. Its dialog shows the pin and the key the host presents now, and
+  offers the fitting action: pin this host's key (before only "Pin host keys now" for all hosts
+  on the hosts page), or accept a changed key. Accepting asks you to type the end of the new
+  fingerprint, and ssm stores it only if the host still presents exactly that key; it is
+  audit-logged with the old and the new fingerprint. Before, a changed key could not be accepted
+  in the web UI at all.
+
 ## [4.19.8] - 2026-12-13
 
 ### Fixed

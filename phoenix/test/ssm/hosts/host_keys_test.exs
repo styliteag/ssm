@@ -93,6 +93,26 @@ defmodule Ssm.Hosts.HostKeysTest do
     end
   end
 
+  describe "offered/2" do
+    test "reads the key the host presents now, preferring the pinned type, stores nothing" do
+      host = host_fixture(%{key_fingerprint: @ecdsa_fp})
+      MockClient.set_host_keys(host.id, [@ed, @ecdsa])
+
+      assert {:ok, %{fingerprint: @ecdsa_fp}} = HostKeys.offered(host)
+      assert [{_, opts}] = MockClient.calls().probe
+      assert opts[:prefer] == "ecdsa-sha2-nistp256"
+      refute opts[:expect]
+      assert Hosts.get_host(host.id) == host
+      assert Activity.list(activity_type: "host") == []
+    end
+
+    test "disabled host is refused without SSH" do
+      host = host_fixture(%{disabled: true})
+      assert {:error, {:host_disabled, _}} = HostKeys.offered(host)
+      assert MockClient.calls().probe == []
+    end
+  end
+
   describe "accept/3" do
     test "stores the new key only when the host presents the confirmed fingerprint" do
       host = host_fixture(%{key_fingerprint: @ecdsa_fp})

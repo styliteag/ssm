@@ -456,6 +456,9 @@ defmodule Ssm.Hosts do
   @doc "Accept a changed host key the operator confirmed. See `Ssm.Hosts.HostKeys.accept/3`."
   defdelegate accept_host_key(host, fingerprint, opts \\ []), to: Ssm.Hosts.HostKeys, as: :accept
 
+  @doc "The key a host presents now, nothing stored. See `Ssm.Hosts.HostKeys.offered/2`."
+  defdelegate offered_host_key(host, opts \\ []), to: Ssm.Hosts.HostKeys, as: :offered
+
   @doc "Admin action \"Pin host keys now\". See `Ssm.Hosts.HostKeys.pin_all/1`."
   defdelegate pin_host_keys_now(opts \\ []), to: Ssm.Hosts.HostKeys, as: :pin_all
 
