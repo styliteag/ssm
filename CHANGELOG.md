@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.11] - 2026-12-13
+
 ### Added
 
 - Sync page, "Sync all": a progress bar shows how many hosts are done, which host is being synced
