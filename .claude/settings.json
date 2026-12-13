@@ -24,5 +24,10 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "elixir-phoenix@oliver-kriska": true,
+    "ecto@oliver-kriska": true,
+    "lv@oliver-kriska": true
   }
 }
