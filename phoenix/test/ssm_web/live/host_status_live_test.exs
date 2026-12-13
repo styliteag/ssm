@@ -66,11 +66,16 @@ defmodule SsmWeb.HostStatusLiveTest do
       {:ok, view, _html} = live(conn, ~p"/hosts")
       assert has_element?(view, "#hosts-#{host.id} .badge", "online")
 
-      view |> element("#toggle-host-#{host.id}") |> render_click()
-      view |> element("#filter-all") |> render_click()
+      # disabled and enabled again on the host's page (one place for host changes)
+      {:ok, page, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      page |> element("#host-toggle") |> render_click()
+
+      {:ok, view, _html} = live(conn, ~p"/hosts?filter=all")
       assert has_element?(view, "#hosts-#{host.id} .badge", "disabled")
 
-      view |> element("#toggle-host-#{host.id}") |> render_click()
+      page |> element("#host-toggle") |> render_click()
+
+      {:ok, view, _html} = live(conn, ~p"/hosts")
       assert has_element?(view, "#hosts-#{host.id} .badge", "not checked")
     end
 

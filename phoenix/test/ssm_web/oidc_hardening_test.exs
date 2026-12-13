@@ -166,12 +166,12 @@ defmodule SsmWeb.OIDCHardeningTest do
       assert Repo.one!(from(l in ActivityLog, where: l.action == "oidc.login")).actor_username ==
                label
 
-      {:ok, lv, _} = live(conn, ~p"/hosts")
-
       {:ok, host} =
         Ssm.Hosts.create_host(%{name: "h1", address: "10.0.0.1", port: 22, username: "root"})
 
-      render_click(lv, "delete", %{"id" => to_string(host.id)})
+      start_supervised!(Ssm.Ssh.MockClient)
+      {:ok, lv, _} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_click(lv, "host-delete", %{})
 
       assert Repo.exists?(
                from(l in ActivityLog,

@@ -144,19 +144,23 @@ defmodule SsmWeb.ScopeLiveTest do
     test "out-of-scope ids behave like missing hosts", %{conn: conn, provider: p, out_host: out} do
       {:ok, lv, _} = live(scoped(conn, p), ~p"/hosts")
       id = to_string(out.id)
-
-      assert render_click(lv, "edit", %{"id" => id}) =~ "Host not found"
-      assert render_click(lv, "delete", %{"id" => id}) =~ "Host not found"
-      assert render_click(lv, "toggle_disabled", %{"id" => id}) =~ "Host not found"
       assert render_click(lv, "test_connection", %{"id" => id}) =~ "Host not found"
 
+      # the host's page: an out-of-scope id selects nothing, so its events change nothing
+      {:ok, page, _} = live(scoped(conn, p), ~p"/diff?host_id=#{id}")
+      refute has_element?(page, "#host-menu")
+
+      for event <- ~w(host-edit-open host-toggle host-delete),
+          do: render_click(page, event, %{})
+
+      refute has_element?(page, "#host-form")
       assert %{disabled: false} = Hosts.get_host(out.id)
       assert MockClient.calls().connect == []
     end
 
     test "in-scope hosts can be changed", %{conn: conn, provider: p, in_host: host} do
-      {:ok, lv, _} = live(scoped(conn, p), ~p"/hosts")
-      assert render_click(lv, "toggle_disabled", %{"id" => to_string(host.id)}) =~ "disabled"
+      {:ok, lv, _} = live(scoped(conn, p), ~p"/diff?host_id=#{host.id}")
+      assert render_click(lv, "host-toggle", %{}) =~ "disabled"
       assert Hosts.get_host(host.id).disabled
     end
 
@@ -173,9 +177,9 @@ defmodule SsmWeb.ScopeLiveTest do
     end
 
     test "the host form never lists out-of-scope hosts", %{conn: conn, provider: p, in_host: h} do
-      {:ok, lv, _} = live(scoped(conn, p), ~p"/hosts")
-      html = render_click(lv, "edit", %{"id" => to_string(h.id)})
-      assert html =~ "host-form" or html =~ "<form"
+      {:ok, lv, _} = live(scoped(conn, p), ~p"/diff?host_id=#{h.id}")
+      html = render_click(lv, "host-edit-open", %{})
+      assert html =~ "host-form"
       refute html =~ @out_host
     end
   end
@@ -186,11 +190,11 @@ defmodule SsmWeb.ScopeLiveTest do
       provider: p,
       in_host: h
     } do
-      {:ok, lv, _} = live(scoped(conn, p), ~p"/hosts")
-      html = render_click(lv, "edit", %{"id" => to_string(h.id)})
+      {:ok, lv, _} = live(scoped(conn, p), ~p"/diff?host_id=#{h.id}")
+      html = render_click(lv, "host-edit-open", %{})
       assert html =~ ~s(name="host[address]")
 
-      render_submit(lv, "save", %{
+      render_submit(lv, "host-save", %{
         "host" => %{
           "name" => h.name,
           "address" => "evil.example",
@@ -219,10 +223,10 @@ defmodule SsmWeb.ScopeLiveTest do
     end
 
     test "an unscoped operator still can", %{conn: conn, provider: p, in_host: h} do
-      {:ok, lv, _} = live(unscoped(conn, p), ~p"/hosts")
-      render_click(lv, "edit", %{"id" => to_string(h.id)})
+      {:ok, lv, _} = live(unscoped(conn, p), ~p"/diff?host_id=#{h.id}")
+      render_click(lv, "host-edit-open", %{})
 
-      render_submit(lv, "save", %{
+      render_submit(lv, "host-save", %{
         "host" => %{"name" => h.name, "address" => "moved.example", "port" => "22"}
       })
 
@@ -244,8 +248,8 @@ defmodule SsmWeb.ScopeLiveTest do
       out_host: dependent
     } do
       for conn <- [scoped(conn, p), unscoped(build_conn(), p)] do
-        {:ok, lv, _} = live(conn, ~p"/hosts")
-        assert render_click(lv, "delete", %{"id" => to_string(jump.id)}) =~ "jump host"
+        {:ok, lv, _} = live(conn, ~p"/diff?host_id=#{jump.id}")
+        assert render_click(lv, "host-delete", %{}) =~ "jump host"
       end
 
       assert Hosts.get_host(jump.id)
@@ -257,9 +261,9 @@ defmodule SsmWeb.ScopeLiveTest do
       provider: p,
       in_host: jump
     } do
-      {:ok, lv, _} = live(scoped(conn, p), ~p"/hosts")
-      assert render_click(lv, "toggle_disabled", %{"id" => to_string(jump.id)}) =~ "jump host"
-      assert render_click(lv, "edit", %{"id" => to_string(jump.id)}) =~ "jump host"
+      {:ok, lv, _} = live(scoped(conn, p), ~p"/diff?host_id=#{jump.id}")
+      assert render_click(lv, "host-toggle", %{}) =~ "jump host"
+      assert render_click(lv, "host-edit-open", %{}) =~ "jump host"
       refute Hosts.get_host(jump.id).disabled
 
       scope = Ssm.Scope.new(["acme"], ["*"])
@@ -267,8 +271,8 @@ defmodule SsmWeb.ScopeLiveTest do
     end
 
     test "an unscoped operator may still disable it", %{conn: conn, provider: p, in_host: jump} do
-      {:ok, lv, _} = live(unscoped(conn, p), ~p"/hosts")
-      render_click(lv, "toggle_disabled", %{"id" => to_string(jump.id)})
+      {:ok, lv, _} = live(unscoped(conn, p), ~p"/diff?host_id=#{jump.id}")
+      render_click(lv, "host-toggle", %{})
       assert Hosts.get_host(jump.id).disabled
     end
   end

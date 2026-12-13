@@ -1,10 +1,12 @@
 defmodule SsmWeb.HostForm do
   @moduledoc """
-  Host edits shared by the hosts page (`SsmWeb.HostsLive`) and the diff
-  page's single-host view (`SsmWeb.DiffLive`): the edit form, enable /
-  disable, and the "Managed logins" dialog's data. Every write goes through
-  the scope (`Hosts.update_host/3`) and logs one `Ssm.Activity.Entries`
-  entry; the callers re-read the host through the scope before calling.
+  Host edits. A host is changed in one place, its page (`SsmWeb.DiffLive`,
+  the "Host settings" menu): the edit form, enable / disable, the "Managed
+  logins" dialog's data and the delete confirm. The hosts page
+  (`SsmWeb.HostsLive`) uses the form only to create a host. Every write goes
+  through the scope (`Hosts.update_host/3`) and logs one
+  `Ssm.Activity.Entries` entry; the callers re-read the host through the
+  scope before calling.
 
   The form's event names are attributes, so each page keeps its own.
   """
@@ -84,6 +86,22 @@ defmodule SsmWeb.HostForm do
 
   def error_text({:jump_host_in_use, names}),
     do: "Cannot delete this host: it is the jump host of #{Enum.join(names, ", ")}."
+
+  @doc "Why a host was not deleted."
+  def delete_error(%Ecto.Changeset{}),
+    do: "Cannot delete this host: it is still referenced (access entries or jump chains)."
+
+  def delete_error(reason), do: error_text(reason)
+
+  @doc """
+  The confirm before a host is deleted: deleting only forgets the host — ssm
+  never connects again, so what it placed there (key lines, its own key) stays.
+  """
+  def delete_confirm(%Host{name: name}) do
+    "Delete host #{name}? Its access entries go with it, but ssm never connects to it again: " <>
+      "the key lines it placed and ssm's own key stay on the host. To take access away, " <>
+      "remove the access and sync first, then delete the host."
+  end
 
   @doc "The \"Managed logins\" dialog's data for `host`."
   def managed(%Host{} = host),

@@ -131,7 +131,7 @@ defmodule SsmWeb.HostsLiveTest do
 
     assert has_element?(view, "#host-card-#{host.id}", "web1")
     assert has_element?(view, "#host-card-#{host.id} .badge", "online")
-    assert has_element?(view, "#host-card-#{host.id} #edit-host-#{host.id}")
+    assert has_element?(view, "#host-card-#{host.id} #test-host-#{host.id}")
     refute has_element?(view, "#hosts-#{host.id}")
   end
 
@@ -152,18 +152,26 @@ defmodule SsmWeb.HostsLiveTest do
     assert has_element?(view, "#diff-link-#{host.id}[href='/diff?host_id=#{host.id}']")
   end
 
-  test "creates a host through the modal", %{conn: conn} do
+  test "creates a host through the modal and opens its page", %{conn: conn} do
+    start_supervised!(Ssm.Ssh.MockClient)
     {:ok, view, _html} = live(conn, ~p"/hosts")
 
     view |> element("#new-host") |> render_click()
     assert has_element?(view, "#host-form")
 
-    view
-    |> form("#host-form", host: %{name: "edge", address: "10.1.1.1", port: 22, username: "root"})
-    |> render_submit()
+    {:ok, page, _html} =
+      view
+      |> form("#host-form",
+        host: %{name: "edge", address: "10.1.1.1", port: 22, username: "root"}
+      )
+      |> render_submit()
+      |> follow_redirect(conn)
 
-    assert has_element?(view, "#hosts", "edge")
+    # the new host's page: it shows what is left to connect it
     assert [%{name: "edge"}] = Hosts.list_hosts()
+    render_async(page)
+    assert has_element?(page, "#host-setup-title", "edge")
+    assert has_element?(page, "#host-setup-pin[data-state=todo]")
 
     assert [entry] = Ssm.Activity.list()
     assert entry.activity_type == "host"
@@ -186,72 +194,15 @@ defmodule SsmWeb.HostsLiveTest do
     assert Hosts.list_hosts() == []
   end
 
-  test "edits a host and clears jump_via via the empty select value", %{conn: conn} do
-    bastion = host_fixture(%{name: "bastion"})
-    host = host_fixture(%{name: "web1", jump_via: bastion.id})
-
-    {:ok, view, _html} = live(conn, ~p"/hosts")
-
-    view |> element("#edit-host-#{host.id}") |> render_click()
-
-    view
-    |> form("#host-form", host: %{name: "web1-renamed", jump_via: ""})
-    |> render_submit()
-
-    updated = Hosts.get_host(host.id)
-    assert updated.name == "web1-renamed"
-    assert updated.jump_via == nil
-  end
-
-  test "deletes a host", %{conn: conn} do
-    host = host_fixture(%{name: "victim"})
-
-    {:ok, view, _html} = live(conn, ~p"/hosts")
-
-    view |> element("#delete-host-#{host.id}") |> render_click()
-
-    refute has_element?(view, "#hosts-#{host.id}")
-    assert Hosts.get_host(host.id) == nil
-  end
-
-  test "the delete question says the keys stay on the host", %{conn: conn} do
+  # editing, disabling and deleting a host happen on its page (DiffLiveTest "host menu")
+  test "the list offers no host changes, only opening and testing", %{conn: conn} do
     host = host_fixture(%{name: "web1"})
-    alice = user_fixture(%{username: "alice"})
-    authorization_fixture(alice, host, %{login: "deploy"})
-    authorization_fixture(alice, host, %{login: "root"})
-
     {:ok, view, _html} = live(conn, ~p"/hosts")
 
-    confirm =
-      view
-      |> element("#delete-host-#{host.id}")
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.attribute("data-confirm")
-      |> List.first("")
+    for id <- ~w(edit-host toggle-host delete-host managed-logins),
+        do: refute(has_element?(view, "##{id}-#{host.id}"))
 
-    assert confirm =~ "Delete host web1?"
-    assert confirm =~ "2 access entries"
-    assert confirm =~ "stay on the host"
-    assert confirm =~ "ssm's own key"
-  end
-
-  test "toggle_disabled flips the flag and logs it", %{conn: conn} do
-    host = host_fixture(%{name: "web1"})
-
-    {:ok, view, _html} = live(conn, ~p"/hosts")
-
-    # "All" keeps the row visible across the disable/enable round-trip.
-    view |> element("#filter-all") |> render_click()
-
-    view |> element("#toggle-host-#{host.id}") |> render_click()
-    assert Hosts.get_host(host.id).disabled
-
-    assert [entry] = Ssm.Activity.list()
-    assert entry.action == "disable"
-
-    view |> element("#toggle-host-#{host.id}") |> render_click()
-    refute Hosts.get_host(host.id).disabled
+    assert has_element?(view, "#diff-link-#{host.id}")
   end
 
   describe "test_connection" do

@@ -55,8 +55,8 @@ the `mctl_contract` library's `mctl_tokens`, `mctl_jobs`, `mctl_idempotency`, an
 (last result of the periodic key check per host, `ON DELETE CASCADE`), and `managed_logins`
 (every `(host, login)` that ever held a grant; written by `Authorizations.create_authorization/1`,
 `ON DELETE CASCADE` — a sync empties such a login's file after its last grant is gone; pruned only by
-`Ssm.Hosts.ManagedLogins.forget/4`: admin "Managed logins" on the hosts page or the diff page's
-host menu, or `DELETE
+`Ssm.Hosts.ManagedLogins.forget/4`: admin "Managed logins" in the host page's "Host settings"
+menu, or `DELETE
 /api/v2/hosts/{id}/managed-logins/{login}`, only without authorizations and when `script.sh
 has_keyfile` says the host has no file for it — an unknown login or missing home answers `unknown`,
 exit 1, never "no"; asked again under the host lock right before the delete — audited
@@ -351,10 +351,15 @@ every connect verifies `host.key_fingerprint`; unpinned hosts are refused.
 keys (`offered/2` only reads); `probe_host_key/2` on the SSH client is the only trust-on-first-use path.
 UI: "Pin host keys now" (hosts page, all hosts) and the diff page's per-host "Host key" dialog
 (`SsmWeb.HostKeyDialog`, admin only, events `host-key-open|pin|accept|close`: pin, or accept a
-changed key after typing the end of the new fingerprint).
-Host edits (edit form, enable/disable, managed-logins data) live in `SsmWeb.HostForm`, shared by the
-hosts page and the diff page's host menu (events `host-edit-open|validate|save|cancel`,
-`host-toggle`, `managed-logins-open`); both re-read the host through the scope.
+changed key after typing the end of the new fingerprint). While a host is unpinned or ssm could not
+get in yet (unchecked, auth failed, host key changed — not plain unreachable) its diff page shows the
+"Connect" checklist (`SsmWeb.HostSetup`: pin, ssm's own key line for the connection user, read; the
+last read error moves into it); "Create host" opens that page.
+A host is changed in **one place**: its page's "Host settings" menu (`DiffLive.host_menu/1`; form and
+texts in `SsmWeb.HostForm`; events `host-edit-open|validate|save|cancel`, `host-key-open`,
+`host-toggle`, `managed-logins-open`, `host-delete` → back to `/hosts`), re-reading the host through
+the scope. The hosts list only creates ("New host"), opens and tests hosts — do not add edit actions
+there again (user decision 2026-12-13).
 
 **State machines**: a host's status is one tagged value from `Ssm.HostStatus`
 (`lib/ssm/host_status.ex`, pure): `:disabled | :unchecked | :synced | {:drift, missing, extra} |

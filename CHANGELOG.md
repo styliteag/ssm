@@ -11,7 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - SSH user page: add a key by pasting it (checked as you type), remove keys, and disable or enable
   the user right there. "New SSH user" now opens the new user's page, so its key follows at once.
+- New hosts: "Create host" opens the host's page, which shows a "Connect" checklist until ssm can
+  read the host: pin the host key, put ssm's key (copyable line) into the connection user's
+  `authorized_keys`, read the host. The checklist also shows for a host whose key was refused or
+  changed.
+- One place to change a host: its page's "Host settings" menu (edit, host key, enable or disable,
+  managed logins, delete). The hosts list no longer has its own menu; it creates, opens and tests
+  hosts. A disabled host's page has an "Enable host" button.
 - Edit key: the dialog shows owner, type and key as plain text instead of locked form fields.
+- Hosts, SSH users and SSH keys pages explain their terms (connection user, login, owner) in the
+  subtitle.
 
 ## [4.19.11] - 2026-12-13
 

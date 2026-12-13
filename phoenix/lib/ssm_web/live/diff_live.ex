@@ -182,11 +182,19 @@ defmodule SsmWeb.DiffLive do
 
   defp summarize(%HostDiff{} = diff), do: HostStatus.from_sync_status(SyncCheck.status(diff))
 
-  # red when the key changed, yellow while it is not pinned
-  defp host_key_button_class({:host_key_changed, _}, _host), do: "btn-error"
+  # the "Connect" checklist replaces the error alerts while it shows
+  defp setup?(%Host{disabled: true}, _statuses), do: false
+  defp setup?(host, statuses), do: SsmWeb.HostSetup.needed?(host, statuses[host.id])
 
-  defp host_key_button_class(_status, host) do
-    if Ssm.Hosts.PinState.of(host) == :confirmed, do: "btn-ghost", else: "btn-warning"
+  # the host key entry's hint: changed, not pinned, not confirmed by a connection yet
+  defp host_key_hint({:host_key_changed, _}, _host), do: {"changed", "badge-error"}
+
+  defp host_key_hint(_status, host) do
+    case Ssm.Hosts.PinState.of(host) do
+      :unpinned -> {"not pinned", "badge-warning"}
+      :preseeded -> {"unconfirmed", "badge-ghost"}
+      :confirmed -> nil
+    end
   end
 
   # A login whose home does not exist on the host (an inactive HA node, an
@@ -523,6 +531,22 @@ defmodule SsmWeb.DiffLive do
        |> host_changed(host, updated)}
     else
       {:error, reason} -> {:noreply, put_flash(socket, :error, HostForm.error_text(reason))}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("host-delete", _params, socket) do
+    with %Host{} = host <- fresh_selected(socket),
+         false <- read_only?(socket),
+         {:ok, _} <- Hosts.delete_host(scope(socket), host) do
+      Ssm.Activity.Entries.host(:delete, host, actor(socket))
+
+      {:noreply,
+       socket
+       |> put_flash(:info, "Host #{host.name} deleted.")
+       |> push_navigate(to: ~p"/hosts")}
+    else
+      {:error, reason} -> {:noreply, put_flash(socket, :error, HostForm.delete_error(reason))}
       _ -> {:noreply, socket}
     end
   end
@@ -1588,10 +1612,10 @@ defmodule SsmWeb.DiffLive do
 
       <section :if={@selected} id="diff-detail" class="card bg-base-200">
         <div class="card-body">
-          <div class="flex items-center justify-between gap-4">
-            <div>
-              <h2 class="card-title text-base">
-                {@selected.name}
+          <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div class="min-w-0">
+              <h2 class="card-title flex-wrap text-base">
+                <span class="break-all">{@selected.name}</span>
                 <.status_badge status={@statuses[@selected.id]} />
               </h2>
               <p class="text-xs opacity-60">{@selected.address}:{@selected.port}</p>
@@ -1601,19 +1625,11 @@ defmodule SsmWeb.DiffLive do
                 check={@checks[@selected.id]}
               />
             </div>
-            <div class="flex gap-2">
-              <button
-                :if={@current_user.role == "admin" and not @selected.disabled}
-                id="host-key-open"
-                class={["btn btn-sm", host_key_button_class(@statuses[@selected.id], @selected)]}
-                phx-click="host-key-open"
-                title="The host's SSH key: pin it, check it, or accept a changed one"
-              >
-                <.icon name="hero-key" class="size-4" /> Host key
-              </button>
+            <div class="flex flex-wrap items-center gap-2">
               <.host_menu
                 :if={@current_user.role != "viewer"}
                 host={@selected}
+                status={@statuses[@selected.id]}
                 admin={@current_user.role == "admin"}
               />
               <button
@@ -1645,18 +1661,39 @@ defmodule SsmWeb.DiffLive do
             </div>
           </div>
 
-          <p :if={@selected.disabled} class="text-sm opacity-70">
-            Host is disabled — no diff operations available. Enable it in the menu
-            (<.icon name="hero-ellipsis-vertical" class="size-3" />).
-          </p>
+          <div :if={@selected.disabled} class="flex flex-wrap items-center gap-3 text-sm">
+            <span class="opacity-70">Host is disabled: ssm does not connect to it.</span>
+            <button
+              :if={@current_user.role != "viewer"}
+              id="host-disabled-enable"
+              type="button"
+              class="btn btn-sm"
+              phx-click="host-toggle"
+            >
+              <.icon name="hero-power" class="size-4" /> Enable host
+            </button>
+          </div>
 
-          <div :if={@detail_error} class="alert alert-error text-sm" id="diff-detail-error">
+          <SsmWeb.HostSetup.checklist
+            :if={setup?(@selected, @statuses)}
+            host={@selected}
+            status={@statuses[@selected.id]}
+            admin={@current_user.role == "admin"}
+            loading={@detail_loading}
+            error={@detail_error || (@detail && @detail.read_error)}
+          />
+
+          <div
+            :if={@detail_error && !setup?(@selected, @statuses)}
+            class="alert alert-error text-sm"
+            id="diff-detail-error"
+          >
             <.icon name="hero-exclamation-triangle" class="size-4" />
             {@detail_error}
           </div>
 
           <div
-            :if={@detail && @detail.read_error}
+            :if={@detail && @detail.read_error && !setup?(@selected, @statuses)}
             class="alert alert-error text-sm"
             id="diff-detail-read-error"
           >
@@ -1866,11 +1903,14 @@ defmodule SsmWeb.DiffLive do
   end
 
   attr :host, :map, required: true
+  attr :status, :any, required: true
   attr :admin, :boolean, required: true
 
-  # the selected host's edit, enable/disable and managed logins (as on the
-  # hosts page); a menu entry pushes its event and closes the menu
+  # The one place to change a host (SsmWeb.HostForm): edit, host key, enable or
+  # disable, managed logins, delete. A menu entry pushes its event and closes the menu.
   defp host_menu(assigns) do
+    assigns = assign(assigns, :key_hint, host_key_hint(assigns.status, assigns.host))
+
     ~H"""
     <details
       id="host-menu"
@@ -1879,13 +1919,28 @@ defmodule SsmWeb.DiffLive do
       data-menu
       phx-mounted={JS.ignore_attributes(["open"])}
     >
-      <summary class="btn btn-ghost btn-sm list-none" title="More actions" aria-label="More actions">
-        <.icon name="hero-ellipsis-vertical" class="size-4" />
+      <summary class="btn btn-sm list-none" aria-label="Host settings">
+        <.icon name="hero-cog-6-tooth" class="size-4" />
+        <span class="hidden sm:inline">Host settings</span>
+        <span :if={@key_hint && @admin} class={["badge badge-xs", elem(@key_hint, 1)]}></span>
+        <.icon name="hero-chevron-down" class="size-3 opacity-70" />
       </summary>
-      <ul class="menu dropdown-content z-30 w-52 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
+      <ul class="menu dropdown-content z-30 w-60 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
         <li>
           <button id="host-edit-open" phx-click={menu_click("host-edit-open")}>
             <.icon name="hero-pencil-square" class="size-4" /> Edit host
+          </button>
+        </li>
+        <li :if={@admin and not @host.disabled}>
+          <button
+            id="host-key-open"
+            phx-click={menu_click("host-key-open")}
+            title="The host's SSH key: pin it, check it, or accept a changed one"
+          >
+            <.icon name="hero-key" class="size-4" /> Host key
+            <span :if={@key_hint} class={["badge badge-sm ml-auto", elem(@key_hint, 1)]}>
+              {elem(@key_hint, 0)}
+            </span>
           </button>
         </li>
         <li>
@@ -1899,7 +1954,17 @@ defmodule SsmWeb.DiffLive do
         </li>
         <li :if={@admin}>
           <button id="managed-logins-open" phx-click={menu_click("managed-logins-open")}>
-            <.icon name="hero-user-group" class="size-4" /> Managed logins (admin)
+            <.icon name="hero-user-group" class="size-4" /> Managed logins
+          </button>
+        </li>
+        <li class="mt-1 border-t border-base-300 pt-1">
+          <button
+            id="host-delete"
+            class="text-error"
+            phx-click={menu_click("host-delete")}
+            data-confirm={HostForm.delete_confirm(@host)}
+          >
+            <.icon name="hero-trash" class="size-4" /> Delete host
           </button>
         </li>
       </ul>

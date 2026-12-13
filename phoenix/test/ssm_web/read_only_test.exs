@@ -59,14 +59,15 @@ defmodule SsmWeb.ReadOnlyTest do
       conn = login_as(conn, p, "viewer")
       {:ok, lv, _} = live(conn, ~p"/hosts")
 
-      html = render_click(lv, "delete", %{"id" => to_string(host.id)})
-      assert html =~ "read-only"
-      assert Hosts.get_host(host.id)
-
       html = render_click(lv, "new", %{})
       assert html =~ "read-only"
 
-      render_click(lv, "toggle_disabled", %{"id" => to_string(host.id)})
+      # host changes live on the host's page
+      {:ok, page, _} = live(conn, ~p"/diff?host_id=#{host.id}")
+      assert render_click(page, "host-delete", %{}) =~ "read-only"
+      assert Hosts.get_host(host.id)
+
+      render_click(page, "host-toggle", %{})
       refute Hosts.get_host(host.id).disabled
     end
 
@@ -94,9 +95,9 @@ defmodule SsmWeb.ReadOnlyTest do
       test "#{role} is not blocked", %{conn: conn, provider: p} do
         {:ok, host} = Hosts.create_host(host_attrs())
         conn = login_as(conn, p, unquote(role))
-        {:ok, lv, _} = live(conn, ~p"/hosts")
-        html = render_click(lv, "delete", %{"id" => to_string(host.id)})
-        refute html =~ "read-only"
+        start_supervised!(Ssm.Ssh.MockClient)
+        {:ok, lv, _} = live(conn, ~p"/diff?host_id=#{host.id}")
+        assert {:error, {:live_redirect, _}} = render_click(lv, "host-delete", %{})
         assert Hosts.get_host(host.id) == nil
       end
     end

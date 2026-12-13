@@ -38,7 +38,7 @@ defmodule SsmWeb.SharedComponentsTest do
     refute has_element?(view, "#host-modal .modal-backdrop[phx-click]")
   end
 
-  test "icon-only row actions have an accessible name; the rare ones sit in a labelled menu",
+  test "icon-only row actions have an accessible name; host changes sit in the host's menu",
        %{conn: conn} do
     host = host_fixture(%{name: "web1"})
 
@@ -46,18 +46,23 @@ defmodule SsmWeb.SharedComponentsTest do
 
     for {id, label} <- [
           {"test-host-#{host.id}", "Test SSH connection"},
-          {"diff-link-#{host.id}", "Open in Sync"},
-          {"host-menu-#{host.id} summary", "More actions for web1"}
+          {"diff-link-#{host.id}", "Open web1"}
         ] do
       assert has_element?(view, ~s(##{id}[aria-label="#{label}"]))
     end
 
+    # the hosts list changes no host: one place, the host's page
+    refute has_element?(view, "#host-menu-#{host.id}")
+
+    {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+    assert has_element?(view, ~s(#host-menu summary[aria-label="Host settings"]))
+
     for {id, text} <- [
-          {"delete-host-#{host.id}", "Delete host"},
-          {"edit-host-#{host.id}", "Edit host"},
-          {"toggle-host-#{host.id}", "Disable host"}
+          {"host-edit-open", "Edit host"},
+          {"host-toggle", "Disable host"},
+          {"host-delete", "Delete host"}
         ] do
-      assert has_element?(view, ~s(#host-menu-#{host.id} ##{id}), text)
+      assert has_element?(view, "#host-menu ##{id}", text)
     end
   end
 

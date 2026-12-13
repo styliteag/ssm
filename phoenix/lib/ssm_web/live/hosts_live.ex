@@ -1,9 +1,10 @@
 defmodule SsmWeb.HostsLive do
   @moduledoc """
-  Hosts page: list with online/offline badges, status filter pills,
-  create/edit modal, enable/disable, delete, an async SSH connection test,
-  and cross-links (authorization count → authorizations page, diff link per
-  host) — the React HostsPage. Every SSH action checks `host.disabled`
+  Hosts page: list with online/offline badges, status filter pills, the
+  "New host" form, an async SSH connection test, and cross-links
+  (authorization count → access page, the host's page per host). A host is
+  changed only on its own page (`SsmWeb.DiffLive`, "Host settings": edit,
+  host key, enable/disable, managed logins, delete); "Create host" opens it. Every SSH action checks `host.disabled`
   first (non-negotiable rule #4).
 
   The badge is `Ssm.HostStatus`: derived from the status cache, else the
@@ -18,10 +19,6 @@ defmodule SsmWeb.HostsLive do
   each result lands in its row as it arrives. A connection test is not a
   key check, so it is not written to `host_checks`; the row shows "checked
   … ago" from the stored key check, or "checked just now" after a test.
-
-  Admins open a host's "Managed logins" (`Ssm.Hosts.ManagedLogins`) and
-  forget a login without authorizations and without a file on the host;
-  the role is checked in every event, not only by hiding the button.
   """
 
   use SsmWeb, :live_view
@@ -33,7 +30,6 @@ defmodule SsmWeb.HostsLive do
   alias Ssm.Hosts
   alias Ssm.HostStatus
   alias Ssm.Hosts.Host
-  alias Ssm.Hosts.ManagedLogins
   alias Ssm.Hosts.PinState
   alias Ssm.Scope
   alias SsmWeb.ErrorText
@@ -51,13 +47,12 @@ defmodule SsmWeb.HostsLive do
     {:ok,
      socket
      |> assign(page_title: "Hosts")
-     |> assign(form: nil, editing: nil, testing_id: nil, pinning: false)
+     |> assign(form: nil, testing_id: nil, pinning: false)
      |> assign(filter: "active", q: nil, conn_results: %{}, sort: nil, view: "list")
      |> assign(limit: @page_size, page_size: @page_size, shown: [])
      |> assign(:refilter_queued, false)
      |> assign(refreshing: false, refresh_done: 0, refresh_total: 0, refresh_ids: [])
      |> assign(:tested_at, %{})
-     |> assign(:managed, nil)
      |> reload_hosts()}
   end
 
@@ -231,103 +226,35 @@ defmodule SsmWeb.HostsLive do
      assign(socket,
        # connection user root and port 22 — the overwhelmingly common case
        form: to_form(Hosts.change_host(%Host{}, %{"username" => "root", "port" => "22"})),
-       editing: nil,
        jump_candidates: Hosts.jump_candidates(scope(socket), nil)
      )}
   end
 
-  def handle_event("edit", %{"id" => id}, socket) do
-    case Hosts.get_host(scope(socket), parse_id(id)) do
-      nil ->
-        {:noreply, put_flash(socket, :error, "Host not found.")}
-
-      host ->
-        case HostForm.edit(scope(socket), host) do
-          {:ok, edit} -> {:noreply, assign(socket, edit)}
-          {:error, text} -> {:noreply, put_flash(socket, :error, text)}
-        end
-    end
-  end
-
   def handle_event("cancel", _params, socket) do
-    {:noreply, assign(socket, form: nil, editing: nil)}
+    {:noreply, assign(socket, form: nil)}
   end
 
   def handle_event("validate", %{"host" => params}, socket) do
-    {:noreply, assign(socket, form: HostForm.validate(socket.assigns.editing, params))}
+    {:noreply, assign(socket, form: HostForm.validate(nil, params))}
   end
 
-  def handle_event("save", _params, %{assigns: %{editing: nil, global: false}} = socket),
+  def handle_event("save", _params, %{assigns: %{global: false}} = socket),
     do: {:noreply, put_flash(socket, :error, @outside_scope)}
 
+  # a new host cannot be read yet: its page shows what is left to connect it
   def handle_event("save", %{"host" => params}, socket) do
-    result =
-      case socket.assigns.editing do
-        nil -> create_host(socket, params)
-        host -> HostForm.update(scope(socket), host, params, socket.assigns.admin, actor(socket))
-      end
-
-    case result do
+    case create_host(socket, params) do
       {:ok, host} ->
-        action = if socket.assigns.editing, do: :update, else: :create
-
         {:noreply,
          socket
-         |> assign(form: nil, editing: nil)
-         |> put_flash(:info, "Host #{host.name} #{action}d.")
-         |> reload_hosts()}
+         |> put_flash(:info, "Host #{host.name} created. Connect it with the steps below.")
+         |> push_navigate(to: ~p"/diff?host_id=#{host.id}")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, form: to_form(changeset))}
 
       {:error, reason} ->
-        {:noreply,
-         socket |> assign(form: nil, editing: nil) |> put_flash(:error, host_error(reason))}
-    end
-  end
-
-  def handle_event("delete", %{"id" => id}, socket) do
-    with %Host{} = host <- Hosts.get_host(scope(socket), parse_id(id)),
-         {:ok, _} <- Hosts.delete_host(scope(socket), host) do
-      log_host_activity(socket, :delete, host)
-
-      {:noreply,
-       socket
-       |> put_flash(:info, "Host #{host.name} deleted.")
-       |> reload_hosts()}
-    else
-      nil ->
-        {:noreply, put_flash(socket, :error, "Host not found.")}
-
-      {:error, reason} when is_atom(reason) or is_tuple(reason) ->
-        {:noreply, put_flash(socket, :error, host_error(reason))}
-
-      {:error, _changeset} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           "Cannot delete this host: it is still referenced (access entries or jump chains)."
-         )}
-    end
-  end
-
-  def handle_event("toggle_disabled", %{"id" => id}, socket) do
-    with %Host{} = host <- Hosts.get_host(scope(socket), parse_id(id)),
-         {:ok, updated, action} <- HostForm.toggle_disabled(scope(socket), host, actor(socket)) do
-      # the host's status was forgotten (Ssm.HostStatus); so is its test here
-      {:noreply,
-       socket
-       |> update(:conn_results, &Map.delete(&1, updated.id))
-       |> update(:tested_at, &Map.delete(&1, updated.id))
-       |> put_flash(:info, "Host #{updated.name} #{action}d.")
-       |> reload_hosts()}
-    else
-      {:error, reason} when is_atom(reason) ->
-        {:noreply, put_flash(socket, :error, host_error(reason))}
-
-      _ ->
-        {:noreply, put_flash(socket, :error, "Host not found.")}
+        {:noreply, socket |> assign(form: nil) |> put_flash(:error, host_error(reason))}
     end
   end
 
@@ -368,41 +295,6 @@ defmodule SsmWeb.HostsLive do
          |> assign(refreshing: true, refresh_done: 0, refresh_total: length(targets))
          |> assign(:refresh_ids, Enum.map(targets, &elem(&1, 0)))
          |> start_refresh(targets)}
-    end
-  end
-
-  # Managed logins: admins only, checked here (the button is hidden too).
-  def handle_event("managed-logins", _params, %{assigns: %{admin: false}} = socket),
-    do: {:noreply, put_flash(socket, :error, "Managed logins are for admins only.")}
-
-  def handle_event("managed-logins", %{"id" => id}, socket) do
-    case Hosts.get_host(scope(socket), parse_id(id)) do
-      nil -> {:noreply, put_flash(socket, :error, "Host not found.")}
-      host -> {:noreply, open_managed(socket, host)}
-    end
-  end
-
-  def handle_event("managed-logins-close", _params, socket),
-    do: {:noreply, assign(socket, :managed, nil)}
-
-  def handle_event("forget-login", _params, %{assigns: %{admin: false}} = socket),
-    do: {:noreply, put_flash(socket, :error, "Managed logins are for admins only.")}
-
-  def handle_event("forget-login", %{"host-id" => id, "login" => login}, socket)
-      when is_binary(login) do
-    case Hosts.get_host(scope(socket), parse_id(id)) do
-      nil ->
-        {:noreply, put_flash(socket, :error, "Host not found.")}
-
-      host ->
-        actor = socket.assigns.current_user.actor
-
-        {:noreply,
-         socket
-         |> update(:managed, &(&1 && %{&1 | busy: true}))
-         |> start_async(:forget_login, fn ->
-           {host, login, ManagedLogins.forget(host, login, actor)}
-         end)}
     end
   end
 
@@ -498,51 +390,12 @@ defmodule SsmWeb.HostsLive do
     end
   end
 
-  def handle_async(:forget_login, {:ok, {host, login, result}}, socket) do
-    socket = update(socket, :managed, &(&1 && %{&1 | busy: false}))
-
-    case result do
-      {:ok, _} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Forgot login #{login} on #{host.name}.")
-         |> open_managed(host)}
-
-      {:error, reason} ->
-        {:noreply,
-         put_flash(socket, :error, "Login #{login} kept: #{HostForm.forget_error(reason)}")}
-    end
-  end
-
-  def handle_async(:forget_login, {:exit, reason}, socket) do
-    {:noreply,
-     socket
-     |> update(:managed, &(&1 && %{&1 | busy: false}))
-     |> put_flash(:error, ErrorText.crashed("Forgetting the login", reason))}
-  end
-
   def handle_async(:test_connection, {:exit, reason}, socket) do
     {:noreply,
      socket
      |> assign(:testing_id, nil)
      |> put_flash(:error, ErrorText.crashed("The connection test", reason))}
   end
-
-  # Deleting a host only forgets it: ssm never connects again, so whatever
-  # it placed there (the authorized key lines, its own key) stays.
-  defp delete_confirm(host, 0),
-    do:
-      "Delete host #{host.name}? ssm never connects to it again; ssm's own key stays on the host until someone removes it there."
-
-  defp delete_confirm(host, count) do
-    entries = if count == 1, do: "1 access entry goes", else: "#{count} access entries go"
-
-    "Delete host #{host.name}? Its #{entries} with it, but ssm never connects to it again: " <>
-      "the key lines it placed and ssm's own key stay on the host. " <>
-      "To take access away, delete the access entries and sync first, then delete the host."
-  end
-
-  defp open_managed(socket, host), do: assign(socket, :managed, HostForm.managed(host))
 
   defp put_conn_result(socket, host_id, result) do
     socket
@@ -751,7 +604,10 @@ defmodule SsmWeb.HostsLive do
     >
       <.header>
         Hosts
-        <:subtitle>{@host_count} managed SSH hosts</:subtitle>
+        <:subtitle>
+          {@host_count} managed SSH hosts. The connection user is the account ssm itself logs in
+          as; open a host to see and sync its keys.
+        </:subtitle>
         <:actions>
           <.button
             id="refresh-all"
@@ -879,8 +735,6 @@ defmodule SsmWeb.HostsLive do
             <.host_actions
               host={host}
               testing_id={@testing_id}
-              admin={@admin}
-              auth_count={Map.get(@auth_counts, host.id, 0)}
             />
           </div>
         </li>
@@ -941,20 +795,16 @@ defmodule SsmWeb.HostsLive do
             <.host_actions
               host={host}
               testing_id={@testing_id}
-              admin={@admin}
-              auth_count={Map.get(@auth_counts, host.id, 0)}
             />
           </:action>
         </.table>
       </div>
 
-      <SsmWeb.ManagedLoginsComponents.managed_logins_modal :if={@managed} managed={@managed} />
-
       <.modal :if={@form} id="host-modal" on_cancel={JS.push("cancel")}>
-        <:title>{if @editing, do: "Edit host", else: "New host"}</:title>
+        <:title>New host</:title>
         <HostForm.host_form
           form={@form}
-          editing={@editing}
+          editing={nil}
           jump_candidates={@jump_candidates}
           admin={@admin}
           global={@global}
@@ -966,8 +816,6 @@ defmodule SsmWeb.HostsLive do
 
   attr :host, :any, required: true
   attr :testing_id, :any, required: true
-  attr :admin, :boolean, default: false
-  attr :auth_count, :integer, default: 0
 
   defp host_actions(assigns) do
     ~H"""
@@ -975,8 +823,8 @@ defmodule SsmWeb.HostsLive do
       id={"diff-link-#{@host.id}"}
       navigate={~p"/diff?host_id=#{@host.id}"}
       class="btn btn-ghost btn-xs"
-      title="Open in Sync"
-      aria-label="Open in Sync"
+      title="Open the host: its keys, sync and settings"
+      aria-label={"Open #{@host.name}"}
     >
       <.icon name="hero-arrows-right-left" class="size-4" />
     </.link>
@@ -998,62 +846,6 @@ defmodule SsmWeb.HostsLive do
         class={["size-4", @testing_id == @host.id && "motion-safe:animate-spin"]}
       />
     </button>
-    <details
-      id={"host-menu-#{@host.id}"}
-      class="dropdown dropdown-end"
-      data-popover
-      data-menu
-      phx-mounted={JS.ignore_attributes(["open"])}
-    >
-      <summary
-        class="btn btn-ghost btn-xs list-none"
-        title="More actions"
-        aria-label={"More actions for #{@host.name}"}
-      >
-        <.icon name="hero-ellipsis-vertical" class="size-4" />
-      </summary>
-      <ul class="menu dropdown-content z-30 w-52 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
-        <li :if={@admin}>
-          <button
-            id={"managed-logins-#{@host.id}"}
-            phx-click={menu_click("managed-logins", @host)}
-          >
-            <.icon name="hero-user-group" class="size-4" /> Managed logins (admin)
-          </button>
-        </li>
-        <li>
-          <button id={"edit-host-#{@host.id}"} phx-click={menu_click("edit", @host)}>
-            <.icon name="hero-pencil-square" class="size-4" /> Edit host
-          </button>
-        </li>
-        <li>
-          <button id={"toggle-host-#{@host.id}"} phx-click={menu_click("toggle_disabled", @host)}>
-            <.icon
-              name={if @host.disabled, do: "hero-power", else: "hero-no-symbol"}
-              class="size-4"
-            />
-            {if @host.disabled, do: "Enable host", else: "Disable host"}
-          </button>
-        </li>
-        <li>
-          <button
-            id={"delete-host-#{@host.id}"}
-            class="text-error"
-            phx-click={menu_click("delete", @host)}
-            data-confirm={delete_confirm(@host, @auth_count)}
-          >
-            <.icon name="hero-trash" class="size-4" /> Delete host
-          </button>
-        </li>
-      </ul>
-    </details>
     """
-  end
-
-  # a menu entry: push the event for the host and close its menu
-  defp menu_click(event, host) do
-    event
-    |> JS.push(value: %{id: host.id})
-    |> JS.remove_attribute("open", to: "#host-menu-#{host.id}")
   end
 end

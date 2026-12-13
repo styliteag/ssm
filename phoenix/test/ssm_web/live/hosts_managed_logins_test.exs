@@ -1,8 +1,8 @@
 defmodule SsmWeb.HostsManagedLoginsTest do
   @moduledoc """
-  Hosts page, admin only: list a host's managed logins and "Forget" one
-  without authorizations and without a file on the host. Operators and
-  viewers get neither the button nor the events.
+  The host's page ("Host settings"), admin only: list a host's managed
+  logins and "Forget" one without authorizations and without a file on the
+  host. Operators and viewers get neither the button nor the events.
   """
 
   use SsmWeb.OIDCCase
@@ -30,9 +30,9 @@ defmodule SsmWeb.HostsManagedLoginsTest do
 
   test "an admin lists managed logins and forgets one without grants and file",
        %{conn: conn, provider: p, host: host} do
-    {:ok, lv, _} = live(login_as(conn, p, "admin"), ~p"/hosts")
+    {:ok, lv, _} = live(login_as(conn, p, "admin"), ~p"/diff?host_id=#{host.id}")
 
-    lv |> element("#managed-logins-#{host.id}") |> render_click()
+    lv |> element("#managed-logins-open") |> render_click()
     assert has_element?(lv, "#managed-login-deploy", "1")
     assert has_element?(lv, "#forget-login-deploy[disabled]")
     assert has_element?(lv, "#managed-login-old")
@@ -48,9 +48,9 @@ defmodule SsmWeb.HostsManagedLoginsTest do
 
   test "a refusal is shown and the login stays", %{conn: conn, provider: p, host: host} do
     MockClient.set_exec(host.id, "sh .ssm/script.sh has_keyfile old", %Result{stdout: "yes\n"})
-    {:ok, lv, _} = live(login_as(conn, p, "admin"), ~p"/hosts")
+    {:ok, lv, _} = live(login_as(conn, p, "admin"), ~p"/diff?host_id=#{host.id}")
 
-    lv |> element("#managed-logins-#{host.id}") |> render_click()
+    lv |> element("#managed-logins-open") |> render_click()
     lv |> element("#forget-login-old") |> render_click()
 
     assert render_async(lv) =~ "remove the file on the host first"
@@ -59,15 +59,16 @@ defmodule SsmWeb.HostsManagedLoginsTest do
 
   for role <- ~w(operator viewer) do
     test "#{role}: no button, events refused", %{conn: conn, provider: p, host: host} do
-      {:ok, lv, _} = live(login_as(conn, p, unquote(role)), ~p"/hosts")
+      {:ok, lv, _} = live(login_as(conn, p, unquote(role)), ~p"/diff?host_id=#{host.id}")
+      render_async(lv)
 
-      refute has_element?(lv, "#managed-logins-#{host.id}")
-      render_click(lv, "managed-logins", %{"id" => to_string(host.id)})
+      refute has_element?(lv, "#managed-logins-open")
+      render_click(lv, "managed-logins-open", %{})
       refute has_element?(lv, "#managed-logins-modal")
 
       render_click(lv, "forget-login", %{"host-id" => to_string(host.id), "login" => "old"})
       assert Authorizations.managed_logins(host.id) == ["deploy", "old"]
-      assert MockClient.calls().exec == []
+      refute Enum.any?(MockClient.calls().exec, &(inspect(&1) =~ "has_keyfile"))
     end
   end
 end

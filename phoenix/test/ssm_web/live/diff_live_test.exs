@@ -398,7 +398,12 @@ defmodule SsmWeb.DiffLiveTest do
   end
 
   test "an unreadable host shows the read error, not an empty host", %{conn: conn} do
-    host = host_fixture(%{name: "broken"})
+    host =
+      host_fixture(%{
+        name: "broken",
+        key_fingerprint: "ssh-ed25519 SHA256:fL66gvwaZdYDdKSZ3NwHakAvwnspoc1Lj5IAqcb4+4Q"
+      })
+
     stub_version(host.id)
 
     MockClient.set_exec(host.id, "sh .ssm/script.sh get_ssh_keyfiles", %Result{
@@ -965,6 +970,46 @@ defmodule SsmWeb.DiffLiveTest do
     end
   end
 
+  describe "connect checklist" do
+    test "a host ssm cannot read yet shows the steps to connect it", %{conn: conn} do
+      host = host_fixture(%{name: "fresh", username: "admin"})
+      MockClient.fail_connect(host.id)
+
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_async(view)
+
+      assert has_element?(view, "#host-setup")
+      assert has_element?(view, "#host-setup-pin[data-state=todo]")
+      assert has_element?(view, "#host-setup-pin #host-setup-pin-open")
+      assert has_element?(view, "#host-setup-own-key[data-state=todo]", "admin")
+      own = Ssm.Test.OwnKeyStub.default()
+      assert has_element?(view, ~s(#host-setup-own-key [data-copy="#{own} ssm"]))
+    end
+
+    test "a pinned host that was read shows no checklist", %{conn: conn} do
+      host = synced_setup()
+
+      {:ok, host} =
+        Ssm.Hosts.update_host(host, %{
+          key_fingerprint: "ssh-ed25519 SHA256:fL66gvwaZdYDdKSZ3NwHakAvwnspoc1Lj5IAqcb4+4Q"
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_async(view)
+
+      refute has_element?(view, "#host-setup")
+    end
+
+    test "a disabled host is enabled from the hint, not from a menu", %{conn: conn} do
+      host = host_fixture(%{disabled: true})
+
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      view |> element("#host-disabled-enable") |> render_click()
+
+      refute Ssm.Hosts.get_host(host.id).disabled
+    end
+  end
+
   describe "host key dialog" do
     @ed "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDe2nndD7+tlXY2983h/zouDiBPDl6Ni4YtTK7Y5TyuQ"
     @ed_fp "ssh-ed25519 SHA256:fL66gvwaZdYDdKSZ3NwHakAvwnspoc1Lj5IAqcb4+4Q"
@@ -1063,6 +1108,32 @@ defmodule SsmWeb.DiffLiveTest do
       render_async(view)
       refute Ssm.Hosts.get_host(host.id).disabled
       assert has_element?(view, "#host-toggle", "Disable")
+    end
+
+    test "an edit clears jump_via through the empty select value", %{conn: conn} do
+      bastion = host_fixture(%{name: "bastion"})
+      host = host_fixture(%{name: "web1", jump_via: bastion.id})
+      view = open_host(conn, host)
+
+      view |> element("#host-edit-open") |> render_click()
+      view |> form("#host-form", host: %{name: "web1-renamed", jump_via: ""}) |> render_submit()
+
+      updated = Ssm.Hosts.get_host(host.id)
+      assert {updated.name, updated.jump_via} == {"web1-renamed", nil}
+    end
+
+    test "delete asks first, says what stays on the host, and returns to the list", %{conn: conn} do
+      host = host_fixture(%{name: "victim"})
+      view = open_host(conn, host)
+
+      assert has_element?(view, ~s(#host-delete[data-confirm*="Delete host victim?"]))
+      assert has_element?(view, ~s(#host-delete[data-confirm*="ssm's own key stay on the host"]))
+
+      assert {:error, {:live_redirect, %{to: "/hosts"}}} =
+               view |> element("#host-delete") |> render_click()
+
+      assert Ssm.Hosts.get_host(host.id) == nil
+      assert "delete" in Enum.map(Ssm.Activity.list(activity_type: "host"), & &1.action)
     end
 
     test "an admin opens the host's managed logins", %{conn: conn} do
