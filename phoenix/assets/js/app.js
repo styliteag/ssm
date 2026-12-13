@@ -292,6 +292,35 @@ if (timeZone) {
   document.cookie = `tz=${encodeURIComponent(timeZone)}; path=/; SameSite=Lax; max-age=31536000`
 }
 
+// Access matrix: a cell carries no hover text of its own (thousands of them);
+// it is made from the row's and the column's names when the pointer or the
+// focus reaches the cell. A server patch may drop it; the next hover adds it.
+const MatrixTitles = {
+  mounted() {
+    const name = cell => {
+      const row = cell.closest("tr")
+      const head = this.el.querySelector("thead tr")
+      const td = cell.closest("td")
+      const user = row?.querySelector("th[data-name]")?.dataset.name
+      const host = head && td ? head.cells[td.cellIndex]?.dataset.name : null
+      return user && host ? `${user} on ${host}` : null
+    }
+    const label = event => {
+      const cell = event.target.closest?.("button[phx-value-host-id]")
+      if (!cell || cell.title) return
+      const where = name(cell)
+      if (!where) return
+      const on = cell.classList.contains("mx-on")
+      const login = this.el.dataset.login
+      cell.title = cell.classList.contains("mx-n")
+        ? `${where}: ${cell.textContent.trim()} login(s) with access`
+        : `${where}${login ? ` as ${login}` : ""}: ${on ? "has access, click to revoke" : "no access, click to add"}`
+    }
+    this.el.addEventListener("pointerover", label)
+    this.el.addEventListener("focusin", label)
+  },
+}
+
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
@@ -299,7 +328,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // heartbeat would race the proxy's timer (../dashboard 4.0.8).
   heartbeatIntervalMs: 20000,
   params: {_csrf_token: csrfToken, tz: timeZone},
-  hooks: {...colocatedHooks, CopyToClipboard, SelectSearch, Combobox},
+  hooks: {...colocatedHooks, CopyToClipboard, SelectSearch, Combobox, MatrixTitles},
 })
 
 // Show progress bar on live navigation and form submits

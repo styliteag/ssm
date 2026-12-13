@@ -82,7 +82,7 @@ defmodule SsmWeb.ReadOnlyTest do
       {:ok, matrix, _} = live(conn, ~p"/access?view=matrix")
       assert has_element?(matrix, "#matrix-mode", "Your account cannot change access")
       matrix |> element("#matrix-hide-rows") |> render_click()
-      assert has_element?(matrix, "#matrix-hide-rows.btn-primary")
+      assert has_element?(matrix, ~s(#matrix-hide-rows[aria-checked="true"]))
       {:ok, keys, _} = live(conn, ~p"/keys")
 
       assert render_click(keys, "import", %{"import" => %{"user_id" => "1", "keys_text" => "x"}}) =~

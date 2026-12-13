@@ -17,15 +17,15 @@ defmodule SsmWeb.PrincipalMatrixComponents do
 
   import SsmWeb.PrincipalPicker, only: [personal_login_warning: 1]
 
-  alias SsmWeb.AccessMatrix
+  alias SsmWeb.{AccessMatrix, AccessMatrixComponents}
 
   attr :matrix, :map, required: true
   attr :opts, :map, required: true
   attr :login, :string, required: true
   attr :login_accounts, :list, required: true
   attr :sources, :map, required: true, doc: "`{principal, host_id}` => authority labels"
-  attr :rows_limit, :integer, required: true
-  attr :cols_limit, :integer, required: true
+  attr :rows_limit, :integer, default: nil, doc: "requested hosts (\"Show more\"), nil = a page"
+  attr :cols_limit, :integer, default: nil, doc: "requested principals, nil = a page"
   attr :cas, :list, default: [], doc: "the certificate authorities, by name"
   attr :ca, :integer, default: nil, doc: "the selected authority's id"
   attr :ca_rows, :map, default: %{}, doc: "host_id => the selected authority's principals there"
@@ -34,8 +34,20 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   def principal_matrix(assigns) do
     # hosts are the rows here (more fit down than across), principals the
     # columns: the host axis uses the row bounds, the principal axis the column bounds
-    principals = Enum.take(assigns.matrix.rows, assigns.cols_limit)
-    hosts = Enum.take(assigns.matrix.cols, assigns.rows_limit)
+    %{rows: all_principals, cols: all_hosts} = assigns.matrix
+
+    {host_count, principal_count} =
+      AccessMatrix.window(
+        length(all_hosts),
+        length(all_principals),
+        assigns.rows_limit,
+        assigns.cols_limit
+      )
+
+    principals = Enum.take(all_principals, principal_count)
+    hosts = Enum.take(all_hosts, host_count)
+    shown = {host_count, principal_count}
+    totals = {length(all_hosts), length(all_principals)}
 
     assigns =
       assign(assigns,
@@ -46,7 +58,9 @@ defmodule SsmWeb.PrincipalMatrixComponents do
         shown_hosts: length(hosts),
         shown_principals: length(principals),
         total_hosts: length(assigns.matrix.cols),
-        total_principals: length(assigns.matrix.rows)
+        total_principals: length(assigns.matrix.rows),
+        more_hosts: AccessMatrix.more(:rows, shown, totals),
+        more_principals: AccessMatrix.more(:cols, shown, totals)
       )
 
     ~H"""
@@ -149,10 +163,14 @@ defmodule SsmWeb.PrincipalMatrixComponents do
         class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
       >
         <span id="pmatrix-shown" class="opacity-70">
-          {@shown_hosts} of {@total_hosts} hosts, {@shown_principals} of {@total_principals} principals
+          {AccessMatrixComponents.count_text(@shown_hosts, @total_hosts, "hosts")} × {AccessMatrixComponents.count_text(
+            @shown_principals,
+            @total_principals,
+            "principals"
+          )}
         </span>
         <.button
-          :if={@shown_hosts < @total_hosts and @shown_hosts < AccessMatrix.rows_max()}
+          :if={@more_hosts}
           id="pmatrix-more-hosts"
           phx-click="matrix-more"
           phx-value-axis="rows"
@@ -160,7 +178,7 @@ defmodule SsmWeb.PrincipalMatrixComponents do
           Show more hosts
         </.button>
         <.button
-          :if={@shown_principals < @total_principals and @shown_principals < AccessMatrix.cols_max()}
+          :if={@more_principals}
           id="pmatrix-more-principals"
           phx-click="matrix-more"
           phx-value-axis="cols"
@@ -220,14 +238,25 @@ defmodule SsmWeb.PrincipalMatrixComponents do
 
   defp controls(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-end gap-3">
-      <form
-        id="pmatrix-form"
-        phx-change="matrix-params"
-        phx-submit="matrix-params"
-        class="flex flex-wrap items-end gap-3"
-      >
-        <label class="fieldset mb-2 w-48">
+    <form id="pmatrix-form" phx-change="matrix-params" phx-submit="matrix-params" class="space-y-2">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="fieldset w-52">
+          <span class="label mb-1">Access as login</span>
+          <select id="pmatrix-login" name="login" class="select select-sm w-full">
+            {Phoenix.HTML.Form.options_for_select(
+              [{"any login", "all"}] ++
+                Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end),
+              @login
+            )}
+          </select>
+        </label>
+        <label :if={@cas != []} class="fieldset w-56">
+          <span class="label mb-1">Certificate authority</span>
+          <select id="pmatrix-ca" name="ca" class="select select-sm w-full">
+            {Phoenix.HTML.Form.options_for_select(Enum.map(@cas, &{&1.username, &1.id}), @ca)}
+          </select>
+        </label>
+        <label class="fieldset w-48">
           <span class="label mb-1">Search principals</span>
           <input
             type="search"
@@ -239,7 +268,7 @@ defmodule SsmWeb.PrincipalMatrixComponents do
             autocomplete="off"
           />
         </label>
-        <label class="fieldset mb-2 w-52">
+        <label class="fieldset w-52">
           <span class="label mb-1">Filter hosts</span>
           <input
             type="search"
@@ -251,53 +280,16 @@ defmodule SsmWeb.PrincipalMatrixComponents do
             autocomplete="off"
           />
         </label>
-        <div class="w-52">
-          <.input
-            type="select"
-            id="pmatrix-login"
-            name="login"
-            value={@login}
-            label="Target login"
-            options={
-              [{"all logins", "all"}] ++
-                Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
-            }
-          />
-        </div>
-        <div :if={@cas != []} class="w-56">
-          <.input
-            type="select"
-            id="pmatrix-ca"
-            name="ca"
-            value={@ca}
-            label="Certificate authority"
-            options={Enum.map(@cas, &{&1.username, &1.id})}
-          />
-        </div>
-      </form>
-      <div class="mb-2 flex flex-wrap items-center gap-2">
-        <button
-          id="matrix-hide-rows"
-          type="button"
-          class={["btn btn-sm", @opts.hide_rows && "btn-primary"]}
-          aria-pressed={to_string(@opts.hide_rows)}
-          phx-click="matrix-hide"
-          phx-value-axis="rows"
-        >
-          <.icon name="hero-eye-slash" class="size-4" /> Hide unused principals
-        </button>
-        <button
-          id="matrix-hide-cols"
-          type="button"
-          class={["btn btn-sm", @opts.hide_cols && "btn-primary"]}
-          aria-pressed={to_string(@opts.hide_cols)}
-          phx-click="matrix-hide"
-          phx-value-axis="cols"
-        >
-          <.icon name="hero-eye-slash" class="size-4" /> Hide hosts without principals
-        </button>
       </div>
-    </div>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <AccessMatrixComponents.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
+          Only principals in use
+        </AccessMatrixComponents.hide_toggle>
+        <AccessMatrixComponents.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
+          Only hosts with principals
+        </AccessMatrixComponents.hide_toggle>
+      </div>
+    </form>
     """
   end
 end

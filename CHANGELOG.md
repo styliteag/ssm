@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Access matrix: every host is always shown (before, at most 50 ever were), and every user as long
+  as the matrix stays at about 6,000 cells (around 100 users at 59 hosts); beyond that, users come
+  in pages with "Show more users". Cells are lighter, so the matrix loads faster. The controls sit on two lines: login and searches first,
+  then "Only users/hosts with access" checkboxes, "Show" (All, With keys, CAs) and "Sort"; the line below the matrix reads
+  "52 users × 59 hosts · 326 with access as root". The principals view follows the same rules.
+
 ## [4.20.0] - 2026-12-13
 
 ### Changed

@@ -489,3 +489,53 @@ select.picker-list option:checked {
 :root:not([data-theme*="dark"]) .label {
   color: color-mix(in oklab, var(--color-base-content) 72%, transparent);
 }
+
+/* Access matrix cells (SsmWeb.AccessMatrixComponents): drawn thousands of
+   times, so the markup carries only these short classes. .mx is a login
+   cell (check or cross icon), .mx-n a count cell of the all-logins view. */
+.mx,
+.mx-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  border-radius: var(--radius-field);
+  cursor: pointer;
+}
+.mx {
+  color: color-mix(in oklab, var(--color-base-content) 25%, transparent);
+}
+.mx:hover {
+  color: var(--color-error);
+}
+.mx > span {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.mx-on {
+  color: var(--color-success);
+  background: color-mix(in oklab, var(--color-success) 20%, transparent);
+}
+.mx-on:hover {
+  color: var(--color-success);
+  background: color-mix(in oklab, var(--color-success) 40%, transparent);
+}
+.mx:not(.mx-on) > .mx-i-on,
+.mx-on > .mx-i-off {
+  display: none;
+}
+.mx-n {
+  font-size: 0.75rem;
+  opacity: 0.4;
+}
+.mx-n.mx-on {
+  opacity: 1;
+  color: var(--color-info-content);
+  background: var(--color-info);
+}
+.mx:focus-visible,
+.mx-n:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}

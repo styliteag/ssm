@@ -307,14 +307,21 @@ A click on a CA's cell (login view) opens `AccessMatrixComponents.cert_modal/1` 
 (`update_authorization/4`, admin only through `Certs.Access.validate_role/2`) or revoke; the row is
 re-read in the event. Events `matrix-cert-save|matrix-cert-revoke` (write, blocked for viewers). `?view=principals` (`SsmWeb.PrincipalMatrixComponents`)
 is principals x hosts on the same `AccessMatrix.build/6` (rows `%{id: name, username: name}`, one entry per
-principal of a CA row), drawn transposed: hosts are the table rows (bounded by `rows_page`/`rows_max`,
-`matrix-more` axis `rows`), principals the columns (`cols_*`). It sends the same `matrix-params|hide|more` events
+principal of a CA row), drawn transposed: hosts are the table rows (`matrix-more` axis `rows`), principals the columns
+(axis `cols`). It sends the same `matrix-params|hide|more` events
 (`hide=rows` still hides principals); `patch_matrix` keeps the view. Editing there (admin, one login,
 CA from `?ca=`, default first by name): `pmatrix-toggle` adds/removes one principal on that CA's row via
 `create_/update_authorization` (re-read in the event); the last principal removed deletes the row
 (`revoke_cell`). Its login list is every access entry's login, counted by principal entries. Totals (hosts per user, users per host) are computed once in `build/6` over
-the filtered axes; hiding empty rows/columns follows from them. DOM bound: 50 users x 20 hosts, "Show
-more" up to 100 x 50 (`rows_max`/`cols_max`). The template must not read the big `cells` map through an
+the filtered axes; hiding empty rows/columns follows from them. DOM bound (`AccessMatrix.window/4`,
+`more/3`): columns (hosts; principals when transposed) are always drawn whole up to 400; rows while
+rows x columns stay within 6,000 cells (`cell_budget/0`, `config :ssm, :matrix_cell_budget`;
+measured on a prod build: ~0.135 ms load per cell), else a page of rows that fills the budget, and
+"Show more" adds the next. A cell is small on purpose: short `.mx*` classes (app.css), static icons,
+no `title` - hook `MatrixTitles` (app.js) builds the hover text from the row's and column's
+`data-name`. Controls: line 1 login ("Access as login"), user and host search, "Clear
+filters"; line 2 the `hide` toggles (`hide_toggle/1`, buttons with `role="switch"`, outside the
+form's fields), `kind` as segmented radios, both sorts. The template must not read the big `cells` map through an
 assign (change tracking compares it per access: 450 ms at 2,000 x 500) - `grid/4` hands it plain
 visible data. Viewers may send `matrix-params|hide|more` (`SsmWeb.ReadOnly`); `matrix-toggle` is display only.
 

@@ -50,8 +50,8 @@ defmodule SsmWeb.AuthorizationsLive do
        principal_ca_rows: %{},
        matrix_opts: AccessMatrix.parse(%{}),
        matrix_login: nil,
-       rows_limit: AccessMatrix.rows_page(),
-       cols_limit: AccessMatrix.cols_page(),
+       rows_limit: nil,
+       cols_limit: nil,
        auth_sort: nil,
        auth_search: ""
      )}
@@ -81,8 +81,8 @@ defmodule SsmWeb.AuthorizationsLive do
      |> assign(:hosts, Hosts.list_hosts(scope(socket)))
      |> assign(:matrix_login_param, params["login"])
      |> assign(:matrix_opts, AccessMatrix.parse(params))
-     |> assign(:rows_limit, AccessMatrix.rows_page())
-     |> assign(:cols_limit, AccessMatrix.cols_page())
+     |> assign(:rows_limit, nil)
+     |> assign(:cols_limit, nil)
      |> assign(:auth_search, params["q"] || "")
      |> assign(:query, params)
      |> reload_authorizations()}
@@ -271,6 +271,25 @@ defmodule SsmWeb.AuthorizationsLive do
   defp customer_names(socket) do
     socket |> scope() |> Grants.targets() |> Map.fetch!(:customers) |> Map.new(&{&1.id, &1.name})
   end
+
+  # "Show more" on the drawn table: its rows are users here, hosts in the
+  # principals view (drawn transposed)
+  defp show_more(%{assigns: %{matrix: %{} = matrix} = a} = socket, axis) do
+    totals =
+      if a.view == "principals",
+        do: {length(matrix.cols), length(matrix.rows)},
+        else: {length(matrix.rows), length(matrix.cols)}
+
+    shown = AccessMatrix.window(elem(totals, 0), elem(totals, 1), a.rows_limit, a.cols_limit)
+
+    case AccessMatrix.more(axis, shown, totals) do
+      nil -> socket
+      size when axis == :rows -> assign(socket, rows_limit: size, cols_limit: elem(shown, 1))
+      size -> assign(socket, rows_limit: elem(shown, 0), cols_limit: size)
+    end
+  end
+
+  defp show_more(socket, _axis), do: socket
 
   defp build_matrix(socket) do
     %{assigns: a} = socket
@@ -479,15 +498,9 @@ defmodule SsmWeb.AuthorizationsLive do
     end
   end
 
-  def handle_event("matrix-more", %{"axis" => "rows"}, socket),
-    do:
-      {:noreply,
-       update(socket, :rows_limit, &min(&1 + AccessMatrix.rows_page(), AccessMatrix.rows_max()))}
-
-  def handle_event("matrix-more", %{"axis" => "cols"}, socket),
-    do:
-      {:noreply,
-       update(socket, :cols_limit, &min(&1 + AccessMatrix.cols_page(), AccessMatrix.cols_max()))}
+  def handle_event("matrix-more", %{"axis" => axis}, socket) when axis in ["rows", "cols"] do
+    {:noreply, show_more(socket, String.to_existing_atom(axis))}
+  end
 
   def handle_event("sort", %{"key" => key}, socket) do
     sort = SsmWeb.TableSort.toggle(socket.assigns.auth_sort, key)

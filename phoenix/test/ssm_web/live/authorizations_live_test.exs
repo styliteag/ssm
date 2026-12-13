@@ -168,16 +168,27 @@ defmodule SsmWeb.AuthorizationsLiveTest do
       refute render(view) =~ "spare"
     end
 
-    test "only a window of the axes is rendered, Show more adds the next page", ctx do
+    test "a matrix within the cell budget is drawn whole", ctx do
       for n <- 1..60, do: user_fixture(%{username: "extra#{String.pad_leading("#{n}", 2, "0")}"})
 
       {:ok, view, _} = live(ctx.conn, ~p"/access?view=matrix")
 
-      assert has_element?(view, "#matrix-position", "50 of 63 users")
-      refute has_element?(view, "#matrix-row-#{ctx.idle.id}")
+      assert has_element?(view, "#matrix-position", "63 users × 3 hosts · 3 with access")
+      assert has_element?(view, "#matrix-row-#{ctx.idle.id}")
+      refute has_element?(view, "#matrix-more-rows")
+    end
+
+    test "a bigger one shows every host and pages its users", ctx do
+      Application.put_env(:ssm, :matrix_cell_budget, 120)
+      on_exit(fn -> Application.delete_env(:ssm, :matrix_cell_budget) end)
+      for n <- 1..60, do: user_fixture(%{username: "extra#{String.pad_leading("#{n}", 2, "0")}"})
+
+      {:ok, view, _} = live(ctx.conn, ~p"/access?view=matrix&login=root")
+      assert has_element?(view, "#matrix-position", "50 of 63 users × 3 hosts")
+      refute has_element?(view, "#matrix-more-cols")
 
       view |> element("#matrix-more-rows") |> render_click()
-      assert has_element?(view, "#matrix-position", "63 of 63 users")
+      assert has_element?(view, "#matrix-position", "63 users × 3 hosts")
       refute has_element?(view, "#matrix-more-rows")
     end
   end
@@ -287,8 +298,8 @@ defmodule SsmWeb.AuthorizationsLiveTest do
       assert selector =~ "root (1)"
       assert selector =~ ~s(<option selected="" value="root">)
 
-      assert has_element?(view, "#matrix-cell-#{alice.id}-#{db.id}.btn-success")
-      refute has_element?(view, "#matrix-cell-#{alice.id}-#{web.id}.btn-success")
+      assert has_element?(view, "#matrix-cell-#{alice.id}-#{db.id}.mx-on")
+      refute has_element?(view, "#matrix-cell-#{alice.id}-#{web.id}.mx-on")
       assert has_element?(view, "#matrix-cell-#{alice.id}-#{web.id}")
     end
 

@@ -1,8 +1,10 @@
 defmodule SsmWeb.AccessMatrixComponents do
   @moduledoc """
   Rendering of the Access page's users x hosts matrix (`SsmWeb.AccessMatrix`
-  holds the data and URL state). The axes are capped: `rows_limit` users and
-  `cols_limit` hosts are in the DOM, with a visible count and "Show more".
+  holds the data and URL state). Every host is drawn, and every user while
+  the matrix fits `AccessMatrix.cell_budget/0` cells; a bigger one pages its
+  users (`AccessMatrix.window/4`, `rows_limit`/`cols_limit`, nil = a page)
+  with "Show more".
   Host names stand vertical (rotated), so every column stays narrow and
   the full name readable. A certificate authority's cell opens
   `cert_modal/1` for its principals instead of toggling.
@@ -28,9 +30,9 @@ defmodule SsmWeb.AccessMatrixComponents do
   ]
 
   @kinds [
-    {"All SSH users", "all"},
-    {"Keys only", "keys"},
-    {"Principals only (certificate authorities)", "ca"}
+    {"All", "all"},
+    {"With keys", "keys"},
+    {"CAs", "ca"}
   ]
 
   defp kinds, do: @kinds
@@ -43,16 +45,26 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :login_accounts, :list, required: true
   attr :editable, :boolean, required: true, doc: "false for the all view and for viewers"
   attr :read_only, :boolean, default: false
-  attr :rows_limit, :integer, required: true
-  attr :cols_limit, :integer, required: true
+  attr :rows_limit, :integer, default: nil, doc: "requested users (\"Show more\"), nil = a page"
+  attr :cols_limit, :integer, default: nil, doc: "requested hosts, nil = a page"
 
   attr :principals, :map,
     default: %{},
     doc: "principals of the certificate authorities' rows by `{user_id, host_id, login}`"
 
   def matrix_view(assigns) do
-    rows = Enum.take(assigns.matrix.rows, assigns.rows_limit)
-    cols = Enum.take(assigns.matrix.cols, assigns.cols_limit)
+    %{rows: all_rows, cols: all_cols} = assigns.matrix
+
+    {row_count, col_count} =
+      AccessMatrix.window(
+        length(all_rows),
+        length(all_cols),
+        assigns.rows_limit,
+        assigns.cols_limit
+      )
+
+    rows = Enum.take(all_rows, row_count)
+    cols = Enum.take(all_cols, col_count)
 
     assigns =
       assign(assigns,
@@ -83,6 +95,8 @@ defmodule SsmWeb.AccessMatrixComponents do
         :if={@matrix.cols != [] and @matrix.rows != []}
         id="matrix-scroll"
         class="max-h-[75vh] overflow-auto rounded-box border border-base-300"
+        phx-hook="MatrixTitles"
+        data-login={@matrix.mode == :login && @login}
       >
         <table class="table table-xs w-auto border-collapse">
           <thead>
@@ -137,6 +151,7 @@ defmodule SsmWeb.AccessMatrixComponents do
         cols={length(@cols)}
         cols_total={length(@matrix.cols)}
         total={@matrix.total}
+        login={@login}
       />
 
       <.matrix_legend login={@login} editable={@editable} read_only={@read_only} mode={@matrix.mode} />
@@ -180,16 +195,24 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :login_accounts, :list, required: true
   attr :filtered, :boolean, required: true
 
+  # line 1: what a cell means (login) and which users and hosts; line 2: how
+  # they are shown. "Clear" only when something narrows the matrix.
   defp matrix_controls(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-end gap-3">
-      <form
-        id="matrix-form"
-        phx-change="matrix-params"
-        phx-submit="matrix-params"
-        class="flex flex-wrap items-end gap-3"
-      >
-        <label class="fieldset mb-2 w-48">
+    <form
+      id="matrix-form"
+      phx-change="matrix-params"
+      phx-submit="matrix-params"
+      class="space-y-2"
+    >
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="fieldset w-52">
+          <span class="label mb-1">Access as login</span>
+          <select id="matrix-login" name="login" class="select select-sm w-full">
+            {Phoenix.HTML.Form.options_for_select(login_options(@login_accounts), @login)}
+          </select>
+        </label>
+        <label class="fieldset w-48">
           <span class="label mb-1">Search users</span>
           <input
             type="search"
@@ -201,7 +224,7 @@ defmodule SsmWeb.AccessMatrixComponents do
             autocomplete="off"
           />
         </label>
-        <label class="fieldset mb-2 w-52">
+        <label class="fieldset w-52">
           <span class="label mb-1">Filter hosts</span>
           <input
             type="search"
@@ -213,81 +236,99 @@ defmodule SsmWeb.AccessMatrixComponents do
             autocomplete="off"
           />
         </label>
-        <div class="w-52">
-          <.input
-            type="select"
-            id="matrix-login"
-            name="login"
-            value={@login}
-            label="Target login"
-            options={
-              [{"all (view only)", "all"}] ++
-                Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
-            }
-          />
-        </div>
-        <div class="w-56">
-          <.input
-            type="select"
-            id="matrix-kind"
-            name="kind"
-            value={Atom.to_string(@opts.kind)}
-            label="Show users"
-            options={kinds()}
-          />
-        </div>
-        <div class="w-44">
-          <.input
-            type="select"
-            id="matrix-sort-rows"
-            name="sort_rows"
-            value={sort_value(@opts.row_sort, "user", "row_total")}
-            label="Sort users"
-            options={row_sorts()}
-          />
-        </div>
-        <div class="w-44">
-          <.input
-            type="select"
-            id="matrix-sort-cols"
-            name="sort_cols"
-            value={sort_value(@opts.col_sort, "host", "col_total")}
-            label="Sort hosts"
-            options={col_sorts()}
-          />
-        </div>
-      </form>
-      <div class="mb-2 flex flex-wrap items-center gap-2">
-        <button
-          id="matrix-hide-rows"
-          type="button"
-          class={["btn btn-sm", @opts.hide_rows && "btn-primary"]}
-          aria-pressed={to_string(@opts.hide_rows)}
-          phx-click="matrix-hide"
-          phx-value-axis="rows"
-        >
-          <.icon name="hero-eye-slash" class="size-4" /> Hide empty rows
-        </button>
-        <button
-          id="matrix-hide-cols"
-          type="button"
-          class={["btn btn-sm", @opts.hide_cols && "btn-primary"]}
-          aria-pressed={to_string(@opts.hide_cols)}
-          phx-click="matrix-hide"
-          phx-value-axis="cols"
-        >
-          <.icon name="hero-eye-slash" class="size-4" /> Hide empty columns
-        </button>
         <.link
           :if={@filtered}
           id="matrix-clear"
           patch={~p"/access?view=matrix&login=#{@login}"}
-          class="btn btn-ghost btn-sm"
+          class="btn btn-ghost btn-sm mb-1"
         >
-          Clear filters
+          <.icon name="hero-x-mark" class="size-4" /> Clear filters
         </.link>
       </div>
-    </div>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <.hide_toggle id="matrix-hide-rows" axis="rows" on={@opts.hide_rows}>
+          Only users with access
+        </.hide_toggle>
+        <.hide_toggle id="matrix-hide-cols" axis="cols" on={@opts.hide_cols}>
+          Only hosts with access
+        </.hide_toggle>
+        <div class="flex items-center gap-2">
+          <span class="opacity-70">Show</span>
+          <div id="matrix-kind" class="join" role="radiogroup" aria-label="Show SSH users">
+            <input
+              :for={{label, value} <- kinds()}
+              type="radio"
+              name="kind"
+              value={value}
+              aria-label={label}
+              checked={Atom.to_string(@opts.kind) == value}
+              class="join-item btn btn-xs"
+            />
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="opacity-70">Sort</span>
+          <select
+            id="matrix-sort-rows"
+            name="sort_rows"
+            aria-label="Sort users"
+            class="select select-xs w-auto"
+          >
+            {Phoenix.HTML.Form.options_for_select(
+              row_sorts(),
+              sort_value(@opts.row_sort, "user", "row_total")
+            )}
+          </select>
+          <select
+            id="matrix-sort-cols"
+            name="sort_cols"
+            aria-label="Sort hosts"
+            class="select select-xs w-auto"
+          >
+            {Phoenix.HTML.Form.options_for_select(
+              col_sorts(),
+              sort_value(@opts.col_sort, "host", "col_total")
+            )}
+          </select>
+        </div>
+      </div>
+    </form>
+    """
+  end
+
+  defp login_options(login_accounts),
+    do:
+      [{"any login (view only)", "all"}] ++
+        Enum.map(login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
+
+  attr :id, :string, required: true
+  attr :axis, :string, required: true
+  attr :on, :boolean, required: true
+  slot :inner_block, required: true
+
+  @doc """
+  An on/off filter of a matrix axis (`matrix-hide`): a button that looks like
+  a checkbox, so it never takes part in the controls' form.
+  """
+  def hide_toggle(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      role="switch"
+      aria-checked={to_string(@on)}
+      phx-click="matrix-hide"
+      phx-value-axis={@axis}
+      class="flex cursor-pointer items-center gap-2"
+    >
+      <span class={[
+        "flex size-4 items-center justify-center rounded border",
+        if(@on, do: "border-primary bg-primary text-primary-content", else: "border-base-content/40")
+      ]}>
+        <.icon :if={@on} name="hero-check" class="size-3" />
+      </span>
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 
@@ -300,7 +341,10 @@ defmodule SsmWeb.AccessMatrixComponents do
   # a host's column head: the rotated name (links to its sync view) and the total
   defp host_header(assigns) do
     ~H"""
-    <th class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom">
+    <th
+      class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom"
+      data-name={@host.name}
+    >
       <.link
         navigate={~p"/diff?host_id=#{@host.id}"}
         class="link link-hover inline-block max-h-36 truncate whitespace-nowrap [writing-mode:vertical-rl] rotate-180"
@@ -318,7 +362,10 @@ defmodule SsmWeb.AccessMatrixComponents do
 
   defp user_header(assigns) do
     ~H"""
-    <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 bg-base-100 font-medium">
+    <th
+      class="sticky left-0 z-10 w-44 min-w-44 max-w-44 bg-base-100 font-medium"
+      data-name={@user.username}
+    >
       <div class="flex items-center gap-1">
         <span
           :if={AccessMatrix.ca?(@user)}
@@ -355,6 +402,11 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :ca, :boolean, default: false
   attr :principals, :list, default: nil
 
+  # A cell is kept small: it is drawn thousands of times. Its classes are
+  # short (`.mx*` in app.css), both icons are static and shown by CSS, and
+  # the hover text comes from the row and column names in the browser
+  # (hook `MatrixTitles`, assets/js/app.js).
+  #
   # all view: the number of logins with access; in view-only mode a click
   # explains why nothing changes (event "matrix-toggle" answers with a flash)
   defp matrix_cell(%{mode: :all} = assigns) do
@@ -362,11 +414,10 @@ defmodule SsmWeb.AccessMatrixComponents do
     <button
       id={"matrix-cell-#{@user.id}-#{@host.id}"}
       type="button"
-      class={["badge badge-sm", (@count > 0 && "badge-info") || "badge-ghost opacity-40"]}
+      class={if @count > 0, do: "mx-n mx-on", else: "mx-n"}
       phx-click="matrix-toggle"
       phx-value-user-id={@user.id}
       phx-value-host-id={@host.id}
-      title={"#{@user.username} on #{@host.name}: #{@count} login(s) with access"}
     >
       {@count}
     </button>
@@ -403,11 +454,7 @@ defmodule SsmWeb.AccessMatrixComponents do
     <button
       id={"matrix-cell-#{@user.id}-#{@host.id}"}
       type="button"
-      class={[
-        "btn btn-square btn-xs border-0",
-        (@count > 0 && "btn-success bg-success/20 text-success hover:bg-success/40") ||
-          "btn-ghost text-base-content/25 hover:text-error"
-      ]}
+      class={if @count > 0, do: "mx mx-on", else: "mx"}
       phx-click="matrix-toggle"
       phx-value-user-id={@user.id}
       phx-value-host-id={@host.id}
@@ -415,12 +462,7 @@ defmodule SsmWeb.AccessMatrixComponents do
         @count > 0 &&
           "Revoke #{@user.username} on #{@host.name} as #{@login}? The key lines leave the host at its next sync."
       }
-      title={"#{@user.username} on #{@host.name}: " <>
-        if(@count > 0, do: "has access, click to revoke", else: "no access, click to add")}
-    >
-      <.icon :if={@count > 0} name="hero-check" class="size-3.5" />
-      <.icon :if={@count == 0} name="hero-x-mark" class="size-3.5" />
-    </button>
+    ><span class="hero-check mx-i-on"></span><span class="hero-x-mark mx-i-off"></span></button>
     """
   end
 
@@ -429,46 +471,40 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :cols, :integer, required: true
   attr :cols_total, :integer, required: true
   attr :total, :integer, required: true
+  attr :login, :string, required: true
 
+  # one plain line; "Show more" only for a matrix bigger than the cell budget
   defp matrix_position(assigns) do
+    shown = {assigns.rows, assigns.cols}
+    totals = {assigns.rows_total, assigns.cols_total}
+
+    assigns =
+      assign(assigns,
+        more_rows: AccessMatrix.more(:rows, shown, totals),
+        more_cols: AccessMatrix.more(:cols, shown, totals)
+      )
+
     ~H"""
     <div id="matrix-position" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       <span class="opacity-70">
-        {@rows} of {@rows_total} users, {@cols} of {@cols_total} hosts, {@total} with access
+        {count_text(@rows, @rows_total, "users")} × {count_text(@cols, @cols_total, "hosts")} · {@total} with access{if @login !=
+                                                                                                                          "all",
+                                                                                                                        do:
+                                                                                                                          " as #{@login}"}
       </span>
-      <span
-        :if={@rows < @rows_total and @rows >= AccessMatrix.rows_max()}
-        id="matrix-rows-capped"
-        class="text-xs opacity-70"
-      >
-        Showing the first {@rows} users: narrow them with "Search users".
-      </span>
-      <span
-        :if={@cols < @cols_total and @cols >= AccessMatrix.cols_max()}
-        id="matrix-cols-capped"
-        class="text-xs opacity-70"
-      >
-        Showing the first {@cols} hosts: narrow them with "Filter hosts".
-      </span>
-      <.button
-        :if={@rows < @rows_total and @rows < AccessMatrix.rows_max()}
-        id="matrix-more-rows"
-        phx-click="matrix-more"
-        phx-value-axis="rows"
-      >
+      <.button :if={@more_rows} id="matrix-more-rows" phx-click="matrix-more" phx-value-axis="rows">
         Show more users
       </.button>
-      <.button
-        :if={@cols < @cols_total and @cols < AccessMatrix.cols_max()}
-        id="matrix-more-cols"
-        phx-click="matrix-more"
-        phx-value-axis="cols"
-      >
+      <.button :if={@more_cols} id="matrix-more-cols" phx-click="matrix-more" phx-value-axis="cols">
         Show more hosts
       </.button>
     </div>
     """
   end
+
+  @doc "`52 users`, or `50 of 300 users` when not all are drawn."
+  def count_text(shown, total, noun) when shown < total, do: "#{shown} of #{total} #{noun}"
+  def count_text(_shown, total, noun), do: "#{total} #{noun}"
 
   attr :login, :string, required: true
   attr :editable, :boolean, required: true

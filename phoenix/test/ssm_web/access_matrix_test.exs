@@ -145,4 +145,26 @@ defmodule SsmWeb.AccessMatrixTest do
       assert kind_rows("ca") == {["sca-user-ca"], 1}
     end
   end
+
+  describe "drawn window" do
+    test "every host is drawn; users while the table fits the cell budget" do
+      assert AccessMatrix.window(52, 59, nil, nil) == {52, 59}
+      assert AccessMatrix.window(101, 59, nil, nil) == {101, 59}
+      assert AccessMatrix.window(6000, 1, nil, nil) == {6000, 1}
+    end
+
+    test "a bigger one pages its users by what fits, never its hosts below 400" do
+      # 300 users x 59 hosts: all hosts, 101 users per page
+      assert AccessMatrix.window(300, 59, nil, nil) == {101, 59}
+      assert AccessMatrix.more(:rows, {101, 59}, {300, 59}) == 202
+      assert AccessMatrix.window(300, 59, 202, 59) == {202, 59}
+      assert AccessMatrix.more(:rows, {300, 59}, {300, 59}) == nil
+      assert AccessMatrix.more(:cols, {101, 59}, {300, 59}) == nil
+
+      # wide: at least 50 users a page; beyond 400 hosts the hosts page too
+      assert AccessMatrix.window(2000, 300, nil, nil) == {50, 300}
+      assert AccessMatrix.window(100, 450, nil, nil) == {50, 400}
+      assert AccessMatrix.more(:cols, {50, 400}, {100, 450}) == 450
+    end
+  end
 end

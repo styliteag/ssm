@@ -179,16 +179,13 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
       assert has_element?(view, "#pmatrix-col-level-3")
     end
 
-    test "every host fits: hosts page down, up to the row bound", %{conn: conn} do
+    test "every host fits: within the cell budget all hosts are drawn", %{conn: conn} do
       {:ok, _} = Certs.create_principal(%{name: "ifp"})
       hosts = for i <- 1..60, do: host_fixture(%{name: "h#{String.pad_leading("#{i}", 2, "0")}"})
 
       {:ok, view, _html} = live(conn, ~p"/access?view=principals&login=all")
-      assert has_element?(view, "#pmatrix-host-#{hd(hosts).id}")
-      refute has_element?(view, "#pmatrix-host-#{List.last(hosts).id}")
-
-      view |> element("#pmatrix-more-hosts") |> render_click()
       assert has_element?(view, "#pmatrix-host-#{List.last(hosts).id}")
+      assert has_element?(view, "#pmatrix-shown", "60 hosts")
       refute has_element?(view, "#pmatrix-more-hosts")
     end
 

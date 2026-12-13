@@ -232,19 +232,54 @@ defmodule SsmWeb.AccessMatrix do
     )
   end
 
-  # DOM bounds: a page of users / hosts, and the most a "Show more" reaches
+  # DOM bound. Columns (hosts; principals in the transposed view) are drawn
+  # whole up to @cols_max, so no host hides behind a page. Rows are drawn
+  # whole while rows x columns stay within @cell_budget, else a page of
+  # rows that fills the budget; "Show more" adds the next one. Measured on
+  # a prod build (2026-12-13): page load ~0.135 ms and a cell click ~0.011 ms
+  # per drawn cell (20,000 cells: 3.7 s / 250 ms), so 6,000 cells load in
+  # under a second.
+  @cell_budget 6_000
+  @cols_max 400
+  @cols_page 100
   @rows_page 50
-  @rows_max 100
-  @cols_page 20
-  @cols_max 50
 
-  @doc "Users per page of the matrix and the most that \"Show more\" reaches."
-  @spec rows_page() :: pos_integer()
-  def rows_page, do: @rows_page
-  def rows_max, do: @rows_max
+  @doc "The most cells a matrix draws before it pages its rows (`config :ssm, :matrix_cell_budget`)."
+  @spec cell_budget() :: pos_integer()
+  def cell_budget, do: Application.get_env(:ssm, :matrix_cell_budget, @cell_budget)
 
-  @doc "Hosts per page of the matrix and the most that \"Show more\" reaches."
-  @spec cols_page() :: pos_integer()
-  def cols_page, do: @cols_page
-  def cols_max, do: @cols_max
+  @doc """
+  The rows and columns drawn of a `rows_total` x `cols_total` table:
+  every column up to the column bound, every row while the table fits the
+  cell budget, else the requested rows (`nil`: one page of rows).
+  """
+  @spec window(non_neg_integer(), non_neg_integer(), pos_integer() | nil, pos_integer() | nil) ::
+          {non_neg_integer(), non_neg_integer()}
+  def window(rows_total, cols_total, rows_req, cols_req) do
+    cols = min(cols_total, cols_req || @cols_max)
+
+    rows =
+      if rows_total * cols <= cell_budget(),
+        do: rows_total,
+        else: min(rows_total, rows_req || rows_page(cols))
+
+    {rows, cols}
+  end
+
+  @doc """
+  The size of `axis` (`:rows` or `:cols`) after "Show more" on the drawn
+  `{rows, cols}` of `{rows_total, cols_total}`; `nil` when all are drawn.
+  """
+  @spec more(:rows | :cols, {non_neg_integer(), non_neg_integer()}, {integer(), integer()}) ::
+          pos_integer() | nil
+  def more(:rows, {rows, cols}, {rows_total, _cols_total}) when rows < rows_total,
+    do: min(rows_total, rows + rows_page(cols))
+
+  def more(:cols, {_rows, cols}, {_rows_total, cols_total}) when cols < cols_total,
+    do: min(cols_total, cols + @cols_page)
+
+  def more(_axis, _shown, _totals), do: nil
+
+  # rows that fill the cell budget at this width, at least a page
+  defp rows_page(cols), do: max(@rows_page, div(cell_budget(), max(cols, 1)))
 end
