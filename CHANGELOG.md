@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.2] - 2026-12-13
+
 ### Changed
 
 - Diff page: a host's logins list root first, then admin, then the others by name. Without root,
