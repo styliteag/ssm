@@ -877,9 +877,20 @@ pfsense_ssh_login() {
 # seen are kept in a variable (no temp file: this runs as root). On pfSense
 # the file in $HOME is listed under the login ssm connected with (admin or
 # root: one account), so it is the file of ssm's SSH user either way.
+# The passwd lines of the logins ssm asks about, looked up by name: a
+# directory user (LDAP/AD, SSSD without enumerate) is not in the full list.
+asked_passwd() {
+    for asked in "$@"; do
+        login_ok "${asked}" || continue
+        do_getent_passwd "${asked}" || true
+    done
+}
+
+# get_ssh_users [login ...]: every login with an authorized_keys, the ones
+# getent enumerates and the asked ones; one per home, the first name wins.
 get_ssh_users() {
     own_login=$(pfsense_ssh_login)
-    do_getent_passwd_all | {
+    { do_getent_passwd_all; asked_passwd "$@"; } | {
         seen="
 "
         while IFS=: read -r name _password _uid _gid _gecos home _shell; do
@@ -962,9 +973,10 @@ home_state() {
     fi
 }
 
-# get_ssh_keyfiles [login ...]: every login with an authorized_keys, plus an
-# entry with "home_state" for each given login whose home is not there, so
-# an unreachable home never reads as "no keys".
+# get_ssh_keyfiles [login ...]: every login with an authorized_keys (the
+# given ones looked up by name too: a directory user is not enumerated), plus
+# an entry with "home_state" for each given login whose home is not there,
+# so an unreachable home never reads as "no keys".
 handle_get_ssh_keyfiles() {
     firewall_load
     isFirst=true
@@ -977,7 +989,7 @@ handle_get_ssh_keyfiles() {
         printf '{"login":"%s", "has_pragma": false, "readonly_condition": "", "readonly_scope": "", "readonly_ignored": "", "unsafe": "", "home_state":"%s", "sha256":"", "keyfile":""}' \
             "$(printf "%s" "${login}" | json_escape)" "${state}"
     done
-      get_ssh_users | while read -r login; do
+      get_ssh_users "$@" | while read -r login; do
             # a read that failed (a link swapped in, a timeout, the file
             # deleted) is reported as "race", never shown; the listing goes on
             raced=""

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Hosts whose users come from a directory (LDAP/AD, e.g. UCS, or SSSD without enumeration): the
+  keys of such a login (e.g. `Administrator`) showed as "missing on host" although a sync had
+  written them, and a sync wrote the file without reading it first. Worse, after the login's last
+  access entry was removed, a sync did not empty its file, so the revocation did not reach the
+  host. ssm now looks up every login it manages on the host by name, so these files are read,
+  compared and revoked like any other.
+
 ## [4.19.9] - 2026-12-13
 
 ### Added

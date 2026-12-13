@@ -182,6 +182,30 @@ defmodule Ssm.DiffsTest do
       assert writes["deploy"] == "ssh-ed25519 OPKEY op\n"
     end
 
+    # a directory user (LDAP/AD) is listed only when asked for by name
+    test "the listing before a sync asks for every authorized and managed login" do
+      user = user_fixture()
+      host = host_fixture(%{username: "root"})
+      key_fixture(user, %{key_type: "ssh-ed25519", key_base64: "OPKEY", name: "op"})
+      authorization_fixture(user, host, %{login: "Administrator"})
+      gone = authorization_fixture(user, host, %{login: "former"})
+      {:ok, _} = Ssm.Authorizations.delete_authorization(gone)
+      stub_version(host.id)
+      MockClient.set_default_exec(%Result{exit_code: 0})
+
+      assert {:ok, _} = Diffs.sync_host(MockClient, host.id)
+
+      assert [listing] =
+               for(
+                 {_id, cmd, _} <- MockClient.calls().exec_inputs,
+                 cmd =~ "get_ssh_keyfiles",
+                 do: cmd
+               )
+
+      assert listing =~ ~r/get_ssh_keyfiles( '?\w+'?)+$/
+      for login <- ~w(Administrator former), do: assert(listing =~ login)
+    end
+
     test "an admin-assigned copy of the own key is written once" do
       user = user_fixture()
       host = host_fixture(%{username: "root"})

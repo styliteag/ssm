@@ -85,8 +85,10 @@ defmodule Ssm.Diffs do
       expected_logins = Expected.logins(host_id)
       # read before the host: a mark made while it is read stays (clear/2)
       seen = Revocations.seen(host_id)
-      asked = Enum.uniq(expected_logins ++ Ssm.Authorizations.managed_logins(host_id))
-      {observed, read_error} = read_observed(client, Hosts.target_for(host), asked)
+
+      {observed, read_error} =
+        read_observed(client, Hosts.target_for(host), asked_logins(host_id))
+
       all_logins = (expected_logins ++ Map.keys(observed)) |> Enum.uniq() |> Enum.sort()
       own = own_key_or_none(host)
 
@@ -105,6 +107,28 @@ defmodule Ssm.Diffs do
          read_error: read_error,
          logins: logins
        }}
+    end
+  end
+
+  @doc """
+  The logins a listing of `host_id` asks for by name: the expected and the
+  managed ones. A directory user (LDAP/AD, SSSD without enumerate) is not in
+  the host's full user list, so `script.sh` lists its file only when asked;
+  an asked login whose home is not there comes back with `home_state`.
+  """
+  @spec asked_logins(integer()) :: [String.t()]
+  def asked_logins(host_id),
+    do: Enum.uniq(Expected.logins(host_id) ++ Ssm.Authorizations.managed_logins(host_id))
+
+  @doc """
+  The listing's files of `logins` and of every other login with a file, for
+  a write: an asked login whose home is not there (a `home_state` entry) has
+  no file and is left out, as a login the listing does not name.
+  """
+  @spec keyfiles(module(), Ssm.Ssh.Target.t(), [String.t()]) :: {:ok, list()} | {:error, term()}
+  def keyfiles(client, target, logins) do
+    with {:ok, entries} <- ScriptRunner.get_ssh_keyfiles(client, target, logins) do
+      {:ok, Enum.reject(entries, & &1.home_state)}
     end
   end
 
@@ -205,7 +229,7 @@ defmodule Ssm.Diffs do
          target = Hosts.target_for(host),
          # read first: a granted key keeps the host's line (options, comment);
          # no write when the files cannot be read
-         {:ok, entries} <- ScriptRunner.get_ssh_keyfiles(client, target),
+         {:ok, entries} <- keyfiles(client, target, asked_logins(host_id)),
          on_host = Map.new(entries, &{&1.login, parse_authorized_keys(&1.keyfile)}),
          logins = logins_for(mode, Expected.logins_to_sync(host_id, on_host), on_host),
          :ok <- ensure_no_host_readonly(host, entries, logins),

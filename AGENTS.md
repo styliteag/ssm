@@ -647,7 +647,10 @@ key check is separate (`SSM_SYNC_INTERVAL`) and never writes to a host;
 path entries (harmless, narrow — cleaning it needs user approval per rule #6);
 `./ssm.db` at the repo root is the final snapshot of the python stack's data, kept as
 the dev-DB import source (`just import-db`). Without `getent` (busybox) `script.sh` reads `/etc/passwd` with an exact awk field match
-(`ENVIRON`, no regex). Known limitations of the `script.sh`
+(`ENVIRON`, no regex). The listing (`get_ssh_keyfiles <login>…`) enumerates `getent passwd` and also looks
+up each asked login by name — a directory user (LDAP/AD, SSSD without enumerate) is not enumerated;
+diff, sync and `KeyRemoval` ask for theirs (`Diffs.asked_logins/1`: expected + managed logins;
+`Diffs.keyfiles/3` drops `home_state` entries for writes). The host's SSH user is not asked. Known limitations of the `script.sh`
 link checks: without perl and without `/proc` (FreeBSD/pfSense) the read side checks the entry
 before and after it reads, so a user who swaps `authorized_keys` for a link and back in the
 instant of the read could still get one read through it (perl or Linux `/proc` check the opened

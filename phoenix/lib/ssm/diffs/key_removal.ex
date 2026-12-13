@@ -67,7 +67,7 @@ defmodule Ssm.Diffs.KeyRemoval do
   defp locked_remove(host, client, login, selector) do
     target = Hosts.target_for(host)
 
-    with {:ok, entries} <- ScriptRunner.get_ssh_keyfiles(client, target),
+    with {:ok, entries} <- Diffs.keyfiles(client, target, [login]),
          {:ok, entry} <- find_entry(entries, login, host),
          :ok <- ensure_writable(entry, host),
          {:ok, diff} <- Diffs.login_diff_for_write(host, entry),
