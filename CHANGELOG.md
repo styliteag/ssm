@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Access page: a new "Principals" view shows principals x hosts. A cell counts the certificate
+  authorities that give the principal on that host, as the chosen login or any login, and names
+  them on hover. Filters as in the matrix: search principals, filter hosts, hide unused rows and
+  columns. View only.
+
+### Changed
+
+- Diff page: a login's key lines are grouped by SSH user, users A-Z, each group headed by the
+  user's name and its number of keys. Lines without an SSH user (ssm's own key, unknown keys)
+  come last.
+- Access matrix: host names always stand vertical, so they are readable in full with any number
+  of columns. Before, with more than 10 hosts they were cut off.
+
 ## [4.19.2] - 2026-12-13
 
 ### Changed

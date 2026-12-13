@@ -93,10 +93,13 @@ defmodule SsmWeb.AccessMatrix do
   defp direction("desc"), do: {:ok, :desc}
   defp direction(_other), do: :error
 
-  @doc "URL query of `opts` and `login` (nil: the page picks), defaults left out."
-  @spec to_query(opts(), String.t() | nil) :: map()
-  def to_query(opts, login) do
-    %{"view" => "matrix"}
+  @doc """
+  URL query of `opts` and `login` (nil: the page picks) for `view` (the user
+  matrix `matrix` or the principals matrix `principals`), defaults left out.
+  """
+  @spec to_query(opts(), String.t() | nil, String.t()) :: map()
+  def to_query(opts, login, view \\ "matrix") do
+    %{"view" => view}
     |> put_present("login", login)
     |> put_present("q", opts.q)
     |> put_present("f", host_filter(opts.host))

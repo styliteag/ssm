@@ -237,6 +237,36 @@ defmodule SsmWeb.DiffLiveTest do
     end
   end
 
+  test "a login's lines are grouped by SSH user, lines without one come last",
+       %{conn: conn} do
+    host = host_fixture()
+    [b1, b2, a1, unknown] = for n <- 1..4, do: valid_material(<<n>>)
+
+    for {name, keys} <- [{"bob", [b1, b2]}, {"Alice", [a1]}] do
+      user = user_fixture(%{username: name})
+      for k <- keys, do: key_fixture(user, %{key_type: "ssh-ed25519", key_base64: k, name: "k"})
+      authorization_fixture(user, host, %{login: "root"})
+    end
+
+    keyfile = Enum.map_join([b1, unknown, a1, b2], "\n", &"ssh-ed25519 #{&1} c")
+
+    stub_keyfiles(host.id, [
+      %{login: "root", has_pragma: true, readonly_condition: nil, keyfile: keyfile}
+    ])
+
+    {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+    doc = view |> render_async() |> LazyHTML.from_fragment()
+
+    groups =
+      doc |> LazyHTML.query("#diff-detail [data-owner]") |> LazyHTML.attribute("data-owner")
+
+    assert groups == ["Alice", "bob", ""]
+
+    lines = doc |> LazyHTML.query(~s([data-owner="bob"] code)) |> LazyHTML.attribute("title")
+    assert lines == ["ssh-ed25519 #{b1} c", "ssh-ed25519 #{b2} c"]
+    assert has_element?(view, ~s([data-owner="bob"]), "2 keys")
+  end
+
   test "Sync is highlighted only when the host drifts", %{conn: conn} do
     host = synced_setup()
     {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")

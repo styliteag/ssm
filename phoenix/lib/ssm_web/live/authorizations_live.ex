@@ -30,6 +30,7 @@ defmodule SsmWeb.AuthorizationsLive do
   alias SsmWeb.AccessMatrix
   alias SsmWeb.AccessMatrixComponents
   alias SsmWeb.Layouts
+  alias SsmWeb.PrincipalMatrixComponents
 
   import SsmWeb.PrincipalPicker
 
@@ -43,6 +44,7 @@ defmodule SsmWeb.AuthorizationsLive do
        bulk: nil,
        matrix_cert: nil,
        matrix_principals: %{},
+       principal_sources: %{},
        matrix_opts: AccessMatrix.parse(%{}),
        matrix_login: nil,
        rows_limit: AccessMatrix.rows_page(),
@@ -52,7 +54,7 @@ defmodule SsmWeb.AuthorizationsLive do
      )}
   end
 
-  @view_modes ~w(list matrix stats)
+  @view_modes ~w(list matrix principals stats)
 
   @grant_row "This access comes from a grant and is read-only here; " <>
                "change or delete the grant instead."
@@ -105,6 +107,9 @@ defmodule SsmWeb.AuthorizationsLive do
   # The matrix reads lean `{user, host, login}` entries; the list and stats
   # views read the full rows (with user and host).
   defp reload_authorizations(%{assigns: %{view: "matrix"}} = socket), do: reload_matrix(socket)
+
+  defp reload_authorizations(%{assigns: %{view: "principals"}} = socket),
+    do: reload_principal_matrix(socket)
 
   defp reload_authorizations(socket) do
     opts =
@@ -173,6 +178,53 @@ defmodule SsmWeb.AuthorizationsLive do
     |> assign(:matrix_login, login)
     |> assign(:matrix_customers, customer_names(socket))
     |> build_matrix()
+  end
+
+  # Principals x hosts (read only): one entry per principal of a certificate
+  # authority's row, so a cell counts the authorities that give it there.
+  defp reload_principal_matrix(socket) do
+    by_entry = Authorizations.principals_by_entry(scope(socket))
+
+    entries =
+      for {{_user_id, host_id, login}, names} <- by_entry,
+          name <- names,
+          do: {name, host_id, login}
+
+    accounts = login_accounts(entries)
+    login = pick_login(socket.assigns.matrix_login_param, accounts)
+    names = Enum.uniq(Ssm.Certs.principal_names() ++ Enum.map(entries, &elem(&1, 0)))
+
+    matrix =
+      AccessMatrix.build(
+        socket.assigns.matrix_opts,
+        login,
+        Enum.map(names, &%{id: &1, username: &1}),
+        socket.assigns.hosts,
+        entries,
+        customer_names(socket)
+      )
+
+    socket
+    |> assign(:authorization_count, Authorizations.count_authorizations(scope(socket)))
+    |> assign(:login_accounts, accounts)
+    |> assign(:matrix_login, login)
+    |> assign(:matrix, matrix)
+    |> assign(:principal_sources, principal_sources(socket, by_entry, login))
+  end
+
+  # {principal, host_id} => the authorities giving it (with the login in the all view)
+  defp principal_sources(socket, by_entry, login) do
+    ca_names = Map.new(socket.assigns.users, &{&1.id, &1.username})
+
+    for {{user_id, host_id, entry_login}, names} <- by_entry,
+        login == "all" or entry_login == login,
+        name <- names,
+        reduce: %{} do
+      acc ->
+        ca = Map.get(ca_names, user_id, "user ##{user_id}")
+        label = if login == "all", do: "#{ca} as #{entry_login}", else: ca
+        Map.update(acc, {name, host_id}, [label], &(&1 ++ [label]))
+    end
   end
 
   # customer names of the hosts' customers, for the host filter (only those
@@ -577,8 +629,11 @@ defmodule SsmWeb.AuthorizationsLive do
     "#{user_name} on #{host_name} as #{login}"
   end
 
-  defp patch_matrix(socket, opts, login),
-    do: push_patch(socket, to: ~p"/access?#{AccessMatrix.to_query(opts, login)}")
+  # the user matrix and the principals matrix share the controls' events
+  defp patch_matrix(socket, opts, login) do
+    view = if socket.assigns.view == "principals", do: "principals", else: "matrix"
+    push_patch(socket, to: ~p"/access?#{AccessMatrix.to_query(opts, login, view)}")
+  end
 
   # link of the "Matrix" tab: the current matrix state
   defp matrix_path(assigns),
@@ -841,6 +896,13 @@ defmodule SsmWeb.AuthorizationsLive do
           Matrix
         </.link>
         <.link
+          id="view-principals"
+          patch={~p"/access?view=principals"}
+          class={["btn btn-sm join-item", @view == "principals" && "btn-primary"]}
+        >
+          Principals
+        </.link>
+        <.link
           patch={~p"/access?view=stats"}
           class={["btn btn-sm join-item", @view == "stats" && "btn-primary"]}
         >
@@ -859,6 +921,17 @@ defmodule SsmWeb.AuthorizationsLive do
         rows_limit={@rows_limit}
         cols_limit={@cols_limit}
         principals={@matrix_principals}
+      />
+
+      <PrincipalMatrixComponents.principal_matrix
+        :if={@view == "principals"}
+        matrix={@matrix}
+        opts={@matrix_opts}
+        login={@matrix_login}
+        login_accounts={@login_accounts}
+        sources={@principal_sources}
+        rows_limit={@rows_limit}
+        cols_limit={@cols_limit}
       />
 
       <AccessMatrixComponents.cert_modal

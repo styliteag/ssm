@@ -3,8 +3,8 @@ defmodule SsmWeb.AccessMatrixComponents do
   Rendering of the Access page's users x hosts matrix (`SsmWeb.AccessMatrix`
   holds the data and URL state). The axes are capped: `rows_limit` users and
   `cols_limit` hosts are in the DOM, with a visible count and "Show more".
-  Rotated host headers only for up to 10 visible columns, beyond that the
-  host filter does the narrowing. A certificate authority's cell opens
+  Host names stand vertical (rotated), so every column stays narrow and
+  the full name readable. A certificate authority's cell opens
   `cert_modal/1` for its principals instead of toggling.
   """
 
@@ -13,8 +13,6 @@ defmodule SsmWeb.AccessMatrixComponents do
   import SsmWeb.PrincipalPicker
 
   alias SsmWeb.AccessMatrix
-
-  @rotate_up_to 10
 
   @row_sorts [
     {"Users A-Z", "user:asc"},
@@ -35,7 +33,6 @@ defmodule SsmWeb.AccessMatrixComponents do
     {"Principals only (certificate authorities)", "ca"}
   ]
 
-  defp rotate_up_to, do: @rotate_up_to
   defp kinds, do: @kinds
   defp row_sorts, do: @row_sorts
   defp col_sorts, do: @col_sorts
@@ -63,7 +60,6 @@ defmodule SsmWeb.AccessMatrixComponents do
         col_heads: Enum.map(cols, &{&1, Map.get(assigns.matrix.col_totals, &1.id, 0)}),
         rows: rows,
         cols: cols,
-        rotate: length(cols) <= @rotate_up_to,
         filtered: filtered?(assigns.opts)
       )
 
@@ -104,7 +100,6 @@ defmodule SsmWeb.AccessMatrixComponents do
                 :for={{host, total} <- @col_heads}
                 host={host}
                 total={total}
-                rotate={@rotate}
               />
             </tr>
           </thead>
@@ -301,22 +296,20 @@ defmodule SsmWeb.AccessMatrixComponents do
 
   attr :host, :map, required: true
   attr :total, :integer, required: true
-  attr :rotate, :boolean, required: true
+  attr :total_title, :string, default: "Users with access"
 
-  defp host_header(assigns) do
+  @doc "A host's column head: the rotated name (links to its sync view) and the total."
+  def host_header(assigns) do
     ~H"""
     <th class="sticky top-0 z-20 bg-base-200 px-1 pb-1 text-center align-bottom">
       <.link
         navigate={~p"/diff?host_id=#{@host.id}"}
-        class={[
-          "link link-hover inline-block truncate whitespace-nowrap",
-          (@rotate && "max-h-36 [writing-mode:vertical-rl] rotate-180") || "max-w-24"
-        ]}
+        class="link link-hover inline-block max-h-36 truncate whitespace-nowrap [writing-mode:vertical-rl] rotate-180"
         title={"#{@host.name} (#{@host.address}) — open in the diff viewer"}
       >
         {@host.name}
       </.link>
-      <div class="tabular-nums text-xs opacity-70" title="Users with access">{@total}</div>
+      <div class="tabular-nums text-xs opacity-70" title={@total_title}>{@total}</div>
     </th>
     """
   end
@@ -518,9 +511,6 @@ defmodule SsmWeb.AccessMatrixComponents do
       <p :if={@read_only} id="matrix-mode">
         <strong>View only.</strong>
         Your account cannot change access; a click on a cell changes nothing.
-      </p>
-      <p>
-        Up to {rotate_up_to()} visible hosts have rotated names; with more, narrow the columns with "Filter hosts".
       </p>
     </div>
     """

@@ -143,4 +143,40 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
       assert has_element?(view, "#matrix-row-#{alice.id}")
     end
   end
+
+  describe "principals matrix" do
+    test "rows are principals, columns hosts, a cell names the authorities", %{conn: conn} do
+      for name <- ~w(ifp level-3), do: {:ok, _} = Certs.create_principal(%{name: name})
+      {:ok, ca} = Certs.create_ca(%{name: "sca-user-ca-202612", key_line: @ca_line})
+      web = host_fixture(%{name: "web1"})
+      db = host_fixture(%{name: "db1"})
+
+      {:ok, _} =
+        Authorizations.create_authorization(%{
+          user_id: ca.id,
+          host_id: web.id,
+          login: "root",
+          principals: ["level-3"]
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/access?view=principals")
+
+      assert has_element?(view, "#pmatrix-row-ifp")
+      assert has_element?(view, "#pmatrix-row-level-3")
+      cell = "#pmatrix-cell-level-3-#{web.id}"
+      assert has_element?(view, ~s(#{cell}[title*="sca-user-ca-202612"]), "1")
+      assert has_element?(view, "#pmatrix-cell-level-3-#{db.id}", "0")
+      assert has_element?(view, "#pmatrix-cell-ifp-#{web.id}", "0")
+
+      view |> element("#matrix-hide-rows") |> render_click()
+
+      assert_patch(
+        view,
+        ~p"/access?#{%{"view" => "principals", "login" => "root", "hide" => "rows"}}"
+      )
+
+      refute has_element?(view, "#pmatrix-row-ifp")
+      assert has_element?(view, "#pmatrix-row-level-3")
+    end
+  end
 end

@@ -849,6 +849,22 @@ defmodule SsmWeb.DiffLive do
   defp revocable?(_auth), do: false
 
   # the database key behind a line (nil: unknown or unparsable)
+  # a login's lines grouped by the SSH user that owns the key, users by name,
+  # lines without one (ssm's own key, unknown keys) last; every line keeps
+  # its index in `items`, which the line's events look up
+  defp item_groups(items, owners) do
+    items
+    |> Enum.with_index()
+    |> Enum.group_by(fn {item, _index} -> key_user(line_key(item.line, owners)) end)
+    |> Enum.sort_by(fn {user, _entries} -> group_rank(user) end)
+  end
+
+  defp key_user(%UserKey{user: user}), do: user
+  defp key_user(_key), do: nil
+
+  defp group_rank(nil), do: {1, "", 0}
+  defp group_rank(user), do: {0, String.downcase(user.username), user.id}
+
   defp line_key(line, owners) do
     case KeyParser.parse_authorized_line(line) do
       {:ok, parsed} -> Map.get(owners, parsed.key_base64)
@@ -1381,73 +1397,85 @@ defmodule SsmWeb.DiffLive do
 
             <p :if={login.items == []} class="text-xs opacity-60">No keys expected or present.</p>
 
-            <ul class="space-y-1">
-              <li
-                :for={{item, index} <- Enum.with_index(login.items)}
-                class="flex items-center gap-2 rounded bg-base-100 px-2 py-1"
-              >
-                <.item_badge status={item.status} />
-                <code
-                  id={"key-line-#{login.login}-#{index}"}
-                  class="min-w-0 truncate font-mono text-xs"
-                  title={item.line}
+            <div
+              :for={{owner, entries} <- item_groups(login.items, @key_owners)}
+              data-owner={(owner && owner.username) || ""}
+              class="space-y-1"
+            >
+              <div class="flex items-center gap-1 px-1 pt-1 text-xs opacity-70">
+                <.icon name="hero-user" class="size-3.5" />
+                <span :if={owner} class="font-medium">{owner.username}</span>
+                <span :if={!owner}>No SSH user (ssm's own key, unknown keys)</span>
+                <span>· {length(entries)} {if length(entries) == 1, do: "key", else: "keys"}</span>
+              </div>
+              <ul class="space-y-1 border-l-2 border-base-300 pl-2">
+                <li
+                  :for={{item, index} <- entries}
+                  class="flex items-center gap-2 rounded bg-base-100 px-2 py-1"
                 >
-                  {short_key_line(item.line)}
-                </code>
-                <.key_owner
-                  key={line_key(item.line, @key_owners)}
-                  auth={owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)}
-                  login={login.login}
-                  index={index}
-                />
-                <button
-                  id={"copy-line-#{login.login}-#{index}"}
-                  type="button"
-                  class="btn btn-ghost btn-xs flex-none"
-                  phx-hook="CopyToClipboard"
-                  data-copy={item.line}
-                  title="Copy the full key line"
-                  aria-label="Copy the full key line"
-                >
-                  <.icon name="hero-clipboard" class="size-4 [[data-copied]_&]:hidden" />
-                  <.icon
-                    name="hero-check"
-                    class="hidden size-4 text-success [[data-copied]_&]:inline-block"
+                  <.item_badge status={item.status} />
+                  <code
+                    id={"key-line-#{login.login}-#{index}"}
+                    class="min-w-0 truncate font-mono text-xs"
+                    title={item.line}
+                  >
+                    {short_key_line(item.line)}
+                  </code>
+                  <.key_owner
+                    key={line_key(item.line, @key_owners)}
+                    auth={owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)}
+                    login={login.login}
+                    index={index}
                   />
-                </button>
-                <span
-                  :if={item.note}
-                  class="badge badge-ghost badge-sm shrink-0 whitespace-nowrap"
-                >
-                  {item.note}
-                </span>
-                <button
-                  :if={
-                    item.status != :extra_on_host and not @syncing and
-                      revocable?(
-                        owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)
-                      )
-                  }
-                  id={"revoke-#{login.login}-#{index}"}
-                  class="btn btn-ghost btn-xs ml-auto flex-none text-error"
-                  phx-click="remove-user-open"
-                  phx-value-id={
-                    owner_auth(line_key(item.line, @key_owners), login.login, @host_auths).id
-                  }
-                  title="Remove this SSH user's access to this login (shows every key it holds here)"
-                  aria-label="Remove this SSH user's access to this login (shows every key it holds here)"
-                >
-                  <.icon name="hero-user-minus" class="size-4" />
-                  Remove {line_key(item.line, @key_owners).user.username}
-                </button>
-                <.extra_key_actions
-                  :if={item.status == :extra_on_host and not @selected.disabled}
-                  info={extra_key_info(item.line, @key_owners)}
-                  login={login.login}
-                  index={index}
-                />
-              </li>
-            </ul>
+                  <button
+                    id={"copy-line-#{login.login}-#{index}"}
+                    type="button"
+                    class="btn btn-ghost btn-xs flex-none"
+                    phx-hook="CopyToClipboard"
+                    data-copy={item.line}
+                    title="Copy the full key line"
+                    aria-label="Copy the full key line"
+                  >
+                    <.icon name="hero-clipboard" class="size-4 [[data-copied]_&]:hidden" />
+                    <.icon
+                      name="hero-check"
+                      class="hidden size-4 text-success [[data-copied]_&]:inline-block"
+                    />
+                  </button>
+                  <span
+                    :if={item.note}
+                    class="badge badge-ghost badge-sm shrink-0 whitespace-nowrap"
+                  >
+                    {item.note}
+                  </span>
+                  <button
+                    :if={
+                      item.status != :extra_on_host and not @syncing and
+                        revocable?(
+                          owner_auth(line_key(item.line, @key_owners), login.login, @host_auths)
+                        )
+                    }
+                    id={"revoke-#{login.login}-#{index}"}
+                    class="btn btn-ghost btn-xs ml-auto flex-none text-error"
+                    phx-click="remove-user-open"
+                    phx-value-id={
+                      owner_auth(line_key(item.line, @key_owners), login.login, @host_auths).id
+                    }
+                    title="Remove this SSH user's access to this login (shows every key it holds here)"
+                    aria-label="Remove this SSH user's access to this login (shows every key it holds here)"
+                  >
+                    <.icon name="hero-user-minus" class="size-4" />
+                    Remove {line_key(item.line, @key_owners).user.username}
+                  </button>
+                  <.extra_key_actions
+                    :if={item.status == :extra_on_host and not @selected.disabled}
+                    info={extra_key_info(item.line, @key_owners)}
+                    login={login.login}
+                    index={index}
+                  />
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
       </section>
