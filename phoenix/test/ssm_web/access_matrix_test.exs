@@ -102,17 +102,46 @@ defmodule SsmWeb.AccessMatrixTest do
         "q" => "ali",
         "f" => %{"host" => "web"},
         "sort" => "row_total:desc,host:desc",
-        "hide" => "rows,cols"
+        "hide" => "rows,cols",
+        "kind" => "ca"
       }
 
       assert AccessMatrix.to_query(AccessMatrix.parse(params), "deploy") == params
     end
 
     test "garbage is ignored, the old ?authorized=1 still hides empty rows" do
-      opts = AccessMatrix.parse(%{"sort" => "zzz:up,user", "hide" => "x", "f" => "str", "q" => 5})
+      opts =
+        AccessMatrix.parse(%{
+          "sort" => "zzz:up,user",
+          "hide" => "x",
+          "f" => "str",
+          "q" => 5,
+          "kind" => "person"
+        })
 
       assert AccessMatrix.to_query(opts, "root") == %{"view" => "matrix", "login" => "root"}
       assert AccessMatrix.parse(%{"authorized" => "1"}).hide_rows
+    end
+  end
+
+  describe "kind of SSH user" do
+    @kinds [
+      %{id: 1, username: "alice", kind: "person"},
+      %{id: 2, username: "sca-user-ca", kind: "ca"},
+      %{id: 3, username: "bob"}
+    ]
+
+    defp kind_rows(kind) do
+      %{"kind" => kind}
+      |> AccessMatrix.parse()
+      |> AccessMatrix.build("root", @kinds, @hosts, [{1, 10, "root"}, {2, 10, "root"}])
+      |> then(&{names(&1.rows, :username), &1.total})
+    end
+
+    test "keys shows the users with keys, ca the certificate authorities, counted alike" do
+      assert kind_rows("all") == {["alice", "bob", "sca-user-ca"], 2}
+      assert kind_rows("keys") == {["alice", "bob"], 1}
+      assert kind_rows("ca") == {["sca-user-ca"], 1}
     end
   end
 end

@@ -4,10 +4,13 @@ defmodule SsmWeb.AccessMatrixComponents do
   holds the data and URL state). The axes are capped: `rows_limit` users and
   `cols_limit` hosts are in the DOM, with a visible count and "Show more".
   Rotated host headers only for up to 10 visible columns, beyond that the
-  host filter does the narrowing.
+  host filter does the narrowing. A certificate authority's cell opens
+  `cert_modal/1` for its principals instead of toggling.
   """
 
   use SsmWeb, :html
+
+  import SsmWeb.PrincipalPicker
 
   alias SsmWeb.AccessMatrix
 
@@ -26,7 +29,14 @@ defmodule SsmWeb.AccessMatrixComponents do
     {"Fewest users first", "col_total:asc"}
   ]
 
+  @kinds [
+    {"All SSH users", "all"},
+    {"Keys only", "keys"},
+    {"Principals only (certificate authorities)", "ca"}
+  ]
+
   defp rotate_up_to, do: @rotate_up_to
+  defp kinds, do: @kinds
   defp row_sorts, do: @row_sorts
   defp col_sorts, do: @col_sorts
 
@@ -39,13 +49,17 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :rows_limit, :integer, required: true
   attr :cols_limit, :integer, required: true
 
+  attr :principals, :map,
+    default: %{},
+    doc: "principals of the certificate authorities' rows by `{user_id, host_id, login}`"
+
   def matrix_view(assigns) do
     rows = Enum.take(assigns.matrix.rows, assigns.rows_limit)
     cols = Enum.take(assigns.matrix.cols, assigns.cols_limit)
 
     assigns =
       assign(assigns,
-        grid: grid(assigns.matrix, rows, cols),
+        grid: grid(assigns.matrix, rows, cols, cell_principals(assigns)),
         col_heads: Enum.map(cols, &{&1, Map.get(assigns.matrix.col_totals, &1.id, 0)}),
         rows: rows,
         cols: cols,
@@ -101,11 +115,16 @@ defmodule SsmWeb.AccessMatrixComponents do
               class="hover:bg-base-200"
             >
               <.user_header user={user} total={total} />
-              <td :for={{host, count} <- cells} class="border border-base-300/50 p-0.5 text-center">
+              <td
+                :for={{host, count, principals} <- cells}
+                class="border border-base-300/50 p-0.5 text-center"
+              >
                 <.matrix_cell
                   user={user}
                   host={host}
                   count={count}
+                  ca={AccessMatrix.ca?(user)}
+                  principals={principals}
                   login={@login}
                   editable={@editable}
                   mode={@matrix.mode}
@@ -133,14 +152,27 @@ defmodule SsmWeb.AccessMatrixComponents do
   # The visible cells as plain data, so the template never reads the big
   # `cells` map through an assign (LiveView's change tracking would compare it
   # on every access: 450 ms per render at 2,000 x 500).
-  defp grid(matrix, rows, cols) do
+  # the principals too: a certificate authority's cell names them
+  defp grid(matrix, rows, cols, principals) do
     for user <- rows do
-      cells = for host <- cols, do: {host, Map.get(matrix.cells, {user.id, host.id}, 0)}
+      cells =
+        for host <- cols,
+            do: {host, Map.get(matrix.cells, {user.id, host.id}, 0), principals.(user, host)}
+
       {user, Map.get(matrix.row_totals, user.id, 0), cells}
     end
   end
 
-  defp filtered?(opts), do: opts.q != "" or opts.host != "" or opts.hide_rows or opts.hide_cols
+  defp cell_principals(%{matrix: %{mode: :login}, login: login, principals: by_entry}) do
+    fn user, host ->
+      if AccessMatrix.ca?(user), do: Map.get(by_entry, {user.id, host.id, login}), else: nil
+    end
+  end
+
+  defp cell_principals(_assigns), do: fn _user, _host -> nil end
+
+  defp filtered?(opts),
+    do: opts.q != "" or opts.host != "" or opts.hide_rows or opts.hide_cols or opts.kind != :all
 
   defp empty_text(%{cols: [], rows: []}, true), do: "No user and no host match the filters."
   defp empty_text(%{cols: []}, true), do: "No host matches the filters."
@@ -197,6 +229,16 @@ defmodule SsmWeb.AccessMatrixComponents do
               [{"all (view only)", "all"}] ++
                 Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
             }
+          />
+        </div>
+        <div class="w-56">
+          <.input
+            type="select"
+            id="matrix-kind"
+            name="kind"
+            value={Atom.to_string(@opts.kind)}
+            label="Show users"
+            options={kinds()}
           />
         </div>
         <div class="w-44">
@@ -285,13 +327,23 @@ defmodule SsmWeb.AccessMatrixComponents do
   defp user_header(assigns) do
     ~H"""
     <th class="sticky left-0 z-10 w-44 min-w-44 max-w-44 bg-base-100 font-medium">
-      <.link
-        patch={~p"/access?user_id=#{@user.id}"}
-        class="link link-hover block truncate"
-        title={"#{@user.username}#{if(@user.enabled, do: "", else: " (disabled)")} — list this user's access"}
-      >
-        {@user.username}
-      </.link>
+      <div class="flex items-center gap-1">
+        <span
+          :if={AccessMatrix.ca?(@user)}
+          id={"matrix-ca-#{@user.id}"}
+          class="badge badge-outline badge-xs shrink-0"
+          title="Certificate authority: its access carries principals"
+        >
+          CA
+        </span>
+        <.link
+          patch={~p"/access?user_id=#{@user.id}"}
+          class="link link-hover block truncate"
+          title={"#{@user.username}#{if(@user.enabled, do: "", else: " (disabled)")} — list this user's access"}
+        >
+          {@user.username}
+        </.link>
+      </div>
     </th>
     <td
       class="sticky left-44 z-10 w-12 min-w-12 bg-base-100 text-center tabular-nums text-xs opacity-80"
@@ -308,6 +360,8 @@ defmodule SsmWeb.AccessMatrixComponents do
   attr :login, :string, required: true
   attr :editable, :boolean, required: true
   attr :mode, :atom, required: true
+  attr :ca, :boolean, default: false
+  attr :principals, :list, default: nil
 
   # all view: the number of logins with access; in view-only mode a click
   # explains why nothing changes (event "matrix-toggle" answers with a flash)
@@ -323,6 +377,31 @@ defmodule SsmWeb.AccessMatrixComponents do
       title={"#{@user.username} on #{@host.name}: #{@count} login(s) with access"}
     >
       {@count}
+    </button>
+    """
+  end
+
+  # a certificate authority: no toggle, a click opens the principals dialog
+  defp matrix_cell(%{ca: true} = assigns) do
+    ~H"""
+    <button
+      id={"matrix-cell-#{@user.id}-#{@host.id}"}
+      type="button"
+      class={[
+        "btn btn-square btn-xs border-0",
+        (@count > 0 && "btn-success bg-success/20 text-success hover:bg-success/40") ||
+          "btn-ghost text-base-content/25 hover:text-primary"
+      ]}
+      phx-click="matrix-toggle"
+      phx-value-user-id={@user.id}
+      phx-value-host-id={@host.id}
+      title={"#{@user.username} on #{@host.name}: " <>
+        if(@count > 0,
+          do: "cert: #{Enum.join(@principals || [], ", ")} — click to change the principals or revoke",
+          else: "no access, click to choose principals")}
+    >
+      <.icon :if={@count > 0} name="hero-check-badge" class="size-3.5" />
+      <.icon :if={@count == 0} name="hero-x-mark" class="size-3.5" />
     </button>
     """
   end
@@ -412,6 +491,10 @@ defmodule SsmWeb.AccessMatrixComponents do
           <.icon name="hero-check" class="size-3.5 text-success" /> has access as {@login}
         </span>
         <span :if={@mode == :login} class="inline-flex items-center gap-1">
+          <.icon name="hero-check-badge" class="size-3.5 text-success" />
+          certificate authority with principals (shown on hover)
+        </span>
+        <span :if={@mode == :login} class="inline-flex items-center gap-1">
           <.icon name="hero-x-mark" class="size-3.5" /> no access
         </span>
         <span :if={@mode == :all} class="inline-flex items-center gap-1">
@@ -425,7 +508,8 @@ defmodule SsmWeb.AccessMatrixComponents do
       <p :if={@editable} id="matrix-mode">
         <strong>Editable.</strong>
         A click on a cell adds or revokes access as {@login} (revoking asks first; a host gets the change
-        at its next sync). A click on a user lists their access; a click on a host opens its sync view.
+        at its next sync); on a certificate authority's row it opens its principals. A click on a user
+        lists their access; a click on a host opens its sync view.
       </p>
       <p :if={not @editable and @mode == :all and not @read_only} id="matrix-mode">
         <strong>View only.</strong>
@@ -439,6 +523,60 @@ defmodule SsmWeb.AccessMatrixComponents do
         Up to {rotate_up_to()} visible hosts have rotated names; with more, narrow the columns with "Filter hosts".
       </p>
     </div>
+    """
+  end
+
+  attr :cert, :map, required: true, doc: "the dialog state of `SsmWeb.AuthorizationsLive`"
+  attr :principals, :list, required: true, doc: "the principal catalog"
+
+  @doc """
+  The principals of a certificate authority's access on one host and login:
+  add the row, change its principals or revoke it.
+  """
+  def cert_modal(assigns) do
+    assigns = assign(assigns, :warning, personal_login_warning(assigns.cert.login))
+
+    ~H"""
+    <.modal id="matrix-cert-modal" on_cancel={JS.push("cancel")}>
+      <:title>Certificate access: {@cert.label}</:title>
+      <.form
+        for={%{}}
+        as={:cert}
+        id="matrix-cert-form"
+        phx-submit="matrix-cert-save"
+        class="space-y-3"
+      >
+        <.principal_picker
+          id="matrix-cert-principals"
+          name="cert[principals][]"
+          principals={@principals}
+          selected={@cert.selected}
+          errors={@cert.errors}
+          warning={@warning}
+        />
+        <div class="modal-action">
+          <button
+            :if={@cert.exists}
+            id="matrix-cert-revoke"
+            type="button"
+            class="btn btn-error btn-outline mr-auto"
+            phx-click="matrix-cert-revoke"
+            data-confirm={"Revoke #{@cert.label}? The key lines leave the host at its next sync."}
+          >
+            Revoke access
+          </button>
+          <button type="button" class="btn btn-ghost" phx-click="cancel">Cancel</button>
+          <button
+            id="matrix-cert-save"
+            type="submit"
+            class="btn btn-primary"
+            data-confirm={@warning}
+          >
+            {if @cert.exists, do: "Save principals", else: "Add access"}
+          </button>
+        </div>
+      </.form>
+    </.modal>
     """
   end
 end

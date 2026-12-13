@@ -48,6 +48,21 @@ defmodule Ssm.Authorizations do
     |> Repo.all()
   end
 
+  @doc """
+  The principals of the certificate-authority rows in `scope`, keyed like
+  `access_entries/1`: `%{{user_id, host_id, login} => [principal]}`.
+  """
+  @spec principals_by_entry(Scope.t()) :: %{tuple() => [String.t()]}
+  def principals_by_entry(%Scope{} = scope) do
+    from(a in Authorization,
+      where: not is_nil(a.principals),
+      select: {{a.user_id, a.host_id, a.login}, a.principals}
+    )
+    |> Scope.filter(scope)
+    |> Repo.all()
+    |> Map.new()
+  end
+
   @spec count_authorizations(Scope.t()) :: non_neg_integer()
   def count_authorizations(%Scope{} = scope \\ Scope.global()),
     do: Authorization |> Scope.filter(scope) |> Repo.aggregate(:count)

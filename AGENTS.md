@@ -291,11 +291,15 @@ module names and tables keep the old name (external contract).
 
 **Access matrix** (`SsmWeb.AccessMatrix` pure data and URL state, `SsmWeb.AccessMatrixComponents` markup):
 rows are SSH users, columns hosts, one login or `all` (view only counts). State in the URL: `q` (users),
-`f[host]` (name/address/customer), `sort=user|row_total|host|col_total:asc|desc`, `hide=rows,cols`;
-defaults are not written. Totals (hosts per user, users per host) are computed once in `build/6` over
+`f[host]` (name/address/customer), `sort=user|row_total|host|col_total:asc|desc`, `hide=rows,cols`,
+`kind=keys|ca` (only SSH users with keys / only certificate authorities); defaults are not written.
+A click on a CA's cell (login view) opens `AccessMatrixComponents.cert_modal/1` (principals via
+`SsmWeb.PrincipalPicker`, shared with the Access form and bulk dialog): add, change principals
+(`update_authorization/4`, admin only through `Certs.Access.validate_role/2`) or revoke; the row is
+re-read in the event. Events `matrix-cert-save|matrix-cert-revoke` (write, blocked for viewers). Totals (hosts per user, users per host) are computed once in `build/6` over
 the filtered axes; hiding empty rows/columns follows from them. DOM bound: 50 users x 20 hosts, "Show
 more" up to 100 x 50 (`rows_max`/`cols_max`). The template must not read the big `cells` map through an
-assign (change tracking compares it per access: 450 ms at 2,000 x 500) - `grid/3` hands it plain
+assign (change tracking compares it per access: 450 ms at 2,000 x 500) - `grid/4` hands it plain
 visible data. Viewers may send `matrix-params|hide|more` (`SsmWeb.ReadOnly`); `matrix-toggle` is display only.
 
 **Time zones** (ADR-0014): storage, `/api/v2`, CSV and outgoing payloads are UTC; the web UI shows and

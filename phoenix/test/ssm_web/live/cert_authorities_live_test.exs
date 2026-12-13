@@ -61,4 +61,86 @@ defmodule SsmWeb.CertAuthoritiesLiveTest do
     assert [%{login: "root", principals: ["ifp", "level-3"]}] =
              Authorizations.list_authorizations(user_id: ca.id)
   end
+
+  describe "matrix" do
+    setup do
+      for name <- ~w(ifp level-3), do: {:ok, _} = Certs.create_principal(%{name: name})
+      {:ok, ca} = Certs.create_ca(%{name: "sca-user-ca-202612", key_line: @ca_line})
+      alice = user_fixture(%{username: "alice"})
+      host = host_fixture(%{name: "web1"})
+      # the matrix offers only logins that hold access somewhere
+      authorization_fixture(alice, host, %{login: "root"})
+      %{ca: ca, alice: alice, host: host}
+    end
+
+    test "a click on an authority's cell picks principals, a second one changes or revokes",
+         %{conn: conn, ca: ca, host: host} do
+      {:ok, view, _html} = live(conn, ~p"/access?view=matrix&login=root")
+      cell = "#matrix-cell-#{ca.id}-#{host.id}"
+
+      assert has_element?(view, "#{cell}:not([data-confirm])")
+      view |> element(cell) |> render_click()
+      assert has_element?(view, "#matrix-cert-principals-level-3")
+      refute has_element?(view, "#matrix-cert-revoke")
+
+      view |> form("#matrix-cert-form", %{"cert" => %{"principals" => [""]}}) |> render_submit()
+      assert has_element?(view, "#matrix-cert-form", "choose at least one principal")
+      assert Authorizations.list_authorizations(user_id: ca.id) == []
+
+      html =
+        view
+        |> form("#matrix-cert-form", %{"cert" => %{"principals" => ["", "level-3", "ifp"]}})
+        |> render_submit()
+
+      assert html =~ "Added access: sca-user-ca-202612 on web1 as root"
+      refute has_element?(view, "#matrix-cert-form")
+      assert has_element?(view, "#{cell}.btn-success[title*=\"ifp, level-3\"]")
+
+      assert [%{login: "root", principals: ["ifp", "level-3"]}] =
+               Authorizations.list_authorizations(user_id: ca.id)
+
+      view |> element(cell) |> render_click()
+      assert has_element?(view, "#matrix-cert-principals-ifp[checked]")
+
+      view
+      |> form("#matrix-cert-form", %{"cert" => %{"principals" => ["", "ifp"]}})
+      |> render_submit()
+
+      assert [%{principals: ["ifp"]}] = Authorizations.list_authorizations(user_id: ca.id)
+
+      view |> element(cell) |> render_click()
+      assert has_element?(view, "#matrix-cert-revoke[data-confirm]")
+      view |> element("#matrix-cert-revoke") |> render_click()
+      assert Authorizations.list_authorizations(user_id: ca.id) == []
+
+      actions = Enum.map(Ssm.Activity.list(), & &1.action)
+      assert Enum.count(actions, &(&1 in ~w(create update delete))) == 3
+    end
+
+    test "a login other than root warns before certificate access is added",
+         %{conn: conn, ca: ca, alice: alice, host: host} do
+      authorization_fixture(alice, host, %{login: "deploy"})
+      {:ok, view, _html} = live(conn, ~p"/access?view=matrix&login=deploy")
+
+      view |> element("#matrix-cell-#{ca.id}-#{host.id}") |> render_click()
+      assert has_element?(view, "#matrix-cert-principals-warning")
+      assert has_element?(view, "#matrix-cert-save[data-confirm]")
+    end
+
+    test "show only users with keys or only certificate authorities",
+         %{conn: conn, ca: ca, alice: alice} do
+      {:ok, view, _html} = live(conn, ~p"/access?view=matrix&login=root")
+      assert has_element?(view, "#matrix-row-#{ca.id}")
+      assert has_element?(view, "#matrix-row-#{alice.id}")
+
+      view |> form("#matrix-form", %{"kind" => "ca"}) |> render_change()
+      assert_patch(view, ~p"/access?#{%{"view" => "matrix", "login" => "root", "kind" => "ca"}}")
+      assert has_element?(view, "#matrix-row-#{ca.id}")
+      refute has_element?(view, "#matrix-row-#{alice.id}")
+
+      {:ok, view, _html} = live(conn, ~p"/access?view=matrix&login=root&kind=keys")
+      refute has_element?(view, "#matrix-row-#{ca.id}")
+      assert has_element?(view, "#matrix-row-#{alice.id}")
+    end
+  end
 end

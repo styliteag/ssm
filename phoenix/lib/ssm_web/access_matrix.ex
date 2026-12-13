@@ -13,6 +13,8 @@ defmodule SsmWeb.AccessMatrix do
       default `user:asc` and `host:asc`
     * `?hide=rows,cols` - hide rows / columns without access
     * `?login=` the target login, `all` is the view-only count over all logins
+    * `?kind=keys|ca` - only SSH users with keys (kind `person`) or only
+      certificate authorities (kind `ca`, their rows carry principals)
 
   Totals are the number of hosts per user (row) and of users per host
   (column), over the filtered axes and computed once in `build/6`, not per
@@ -26,7 +28,8 @@ defmodule SsmWeb.AccessMatrix do
           row_sort: {:name | :total, dir()},
           col_sort: {:name | :total, dir()},
           hide_rows: boolean(),
-          hide_cols: boolean()
+          hide_cols: boolean(),
+          kind: :all | :keys | :ca
         }
 
   @sort_keys %{
@@ -49,9 +52,16 @@ defmodule SsmWeb.AccessMatrix do
       row_sort: Map.get(sorts, :row, @default_sort),
       col_sort: Map.get(sorts, :col, @default_sort),
       hide_rows: "rows" in hide or params["authorized"] == "1",
-      hide_cols: "cols" in hide
+      hide_cols: "cols" in hide,
+      kind: parse_kind(params["kind"])
     }
   end
+
+  @doc "The `kind` URL value: `keys`, `ca`, anything else is all."
+  @spec parse_kind(term()) :: :all | :keys | :ca
+  def parse_kind("keys"), do: :keys
+  def parse_kind("ca"), do: :ca
+  def parse_kind(_value), do: :all
 
   defp text(value) when is_binary(value), do: String.trim(value)
   defp text(_value), do: ""
@@ -92,7 +102,11 @@ defmodule SsmWeb.AccessMatrix do
     |> put_present("f", host_filter(opts.host))
     |> put_present("sort", sort_param(opts))
     |> put_present("hide", hide_param(opts))
+    |> put_present("kind", kind_param(opts.kind))
   end
+
+  defp kind_param(:all), do: nil
+  defp kind_param(kind), do: Atom.to_string(kind)
 
   defp put_present(map, _key, value) when value in ["", nil, %{}], do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
@@ -116,7 +130,8 @@ defmodule SsmWeb.AccessMatrix do
   end
 
   @doc """
-  Rows, columns, cells and totals. `users` have `id` and `username`, `hosts`
+  Rows, columns, cells and totals. `users` have `id`, `username` and
+  optionally `kind` (missing = a user with keys), `hosts`
   `id`, `name`, `address` and `customer_id` (named by `customers`), `entries`
   are `{user_id, host_id, login}`. `login` is one login or `"all"`.
 
@@ -125,7 +140,7 @@ defmodule SsmWeb.AccessMatrix do
   """
   @spec build(opts(), String.t(), [map()], [map()], [tuple()], map()) :: map()
   def build(opts, login, users, hosts, entries, customers \\ %{}) do
-    users = Enum.filter(users, &contains?(&1.username, opts.q))
+    users = Enum.filter(users, &(contains?(&1.username, opts.q) and kind?(&1, opts.kind)))
     hosts = Enum.filter(hosts, &host_matches?(&1, opts.host, customers))
     cells = tally(entries, login, ids(users), ids(hosts))
     {row_totals, col_totals} = totals(cells)
@@ -142,6 +157,14 @@ defmodule SsmWeb.AccessMatrix do
   end
 
   defp ids(items), do: MapSet.new(items, & &1.id)
+
+  @doc "Is `user` a certificate authority (kind `ca`)?"
+  @spec ca?(map()) :: boolean()
+  def ca?(user), do: Map.get(user, :kind) == "ca"
+
+  defp kind?(_user, :all), do: true
+  defp kind?(user, :keys), do: not ca?(user)
+  defp kind?(user, :ca), do: ca?(user)
 
   defp contains?(_text, ""), do: true
 

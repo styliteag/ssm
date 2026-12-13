@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Access matrix: a click on a certificate authority's cell opens a dialog with the principals.
+  An admin ticks them to add the access, changes them, or revokes the access there. Before, the
+  matrix refused to add certificate access. The cell shows a badge icon and names the principals
+  on hover; the authority's row is marked "CA".
+- Access matrix: a new "Show users" filter shows all SSH users, only those with keys, or only
+  the certificate authorities (principals). The choice is kept in the URL (`kind=keys|ca`).
+
 ## [4.19.0] - 2026-12-13
 
 ### Added

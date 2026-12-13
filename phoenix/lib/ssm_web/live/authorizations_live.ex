@@ -10,7 +10,10 @@ defmodule SsmWeb.AuthorizationsLive do
       existing entries skipped), CSV export honoring the filters
     * matrix — users × hosts grid per login account (`?login=`, sorted by
       usage, smart default root-or-most-used, `all` is view-only counts),
-      cell click toggles the entry, `?authorized=1` hides users without access
+      cell click toggles the entry, `?authorized=1` hides users without access;
+      a certificate authority's cell opens a dialog for its principals
+      (add, change, revoke), `?kind=keys|ca` shows only users with keys or
+      only certificate authorities
     * stats — totals plus hosts-by-user-access and users-by-host-access
       rankings
   """
@@ -28,6 +31,8 @@ defmodule SsmWeb.AuthorizationsLive do
   alias SsmWeb.AccessMatrixComponents
   alias SsmWeb.Layouts
 
+  import SsmWeb.PrincipalPicker
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
@@ -36,6 +41,8 @@ defmodule SsmWeb.AuthorizationsLive do
        form: nil,
        editing: nil,
        bulk: nil,
+       matrix_cert: nil,
+       matrix_principals: %{},
        matrix_opts: AccessMatrix.parse(%{}),
        matrix_login: nil,
        rows_limit: AccessMatrix.rows_page(),
@@ -161,6 +168,7 @@ defmodule SsmWeb.AuthorizationsLive do
     socket
     |> assign(:authorization_count, length(entries))
     |> assign(:matrix_entries, entries)
+    |> assign(:matrix_principals, Authorizations.principals_by_entry(scope(socket)))
     |> assign(:login_accounts, accounts)
     |> assign(:matrix_login, login)
     |> assign(:matrix_customers, customer_names(socket))
@@ -250,7 +258,7 @@ defmodule SsmWeb.AuthorizationsLive do
   end
 
   def handle_event("cancel", _params, socket) do
-    {:noreply, assign(socket, form: nil, editing: nil, bulk: nil)}
+    {:noreply, assign(socket, form: nil, editing: nil, bulk: nil, matrix_cert: nil)}
   end
 
   def handle_event("validate", %{"authorization" => params}, socket) do
@@ -325,7 +333,8 @@ defmodule SsmWeb.AuthorizationsLive do
       | q: String.trim(params["q"] || ""),
         host: String.trim(params["host"] || ""),
         row_sort: sorts.row_sort,
-        col_sort: sorts.col_sort
+        col_sort: sorts.col_sort,
+        kind: AccessMatrix.parse_kind(params["kind"])
     }
 
     login = params["login"] || socket.assigns.matrix_login
@@ -344,6 +353,23 @@ defmodule SsmWeb.AuthorizationsLive do
 
     {:noreply, patch_matrix(socket, opts, socket.assigns.matrix_login)}
   end
+
+  def handle_event("matrix-cert-save", params, %{assigns: %{matrix_cert: %{} = cert}} = socket) do
+    picked = get_in(params, ["cert", "principals"]) |> List.wrap() |> Enum.reject(&(&1 == ""))
+    save_matrix_cert(socket, cert, picked)
+  end
+
+  def handle_event("matrix-cert-revoke", _params, %{assigns: %{matrix_cert: %{} = cert}} = socket) do
+    socket = assign(socket, :matrix_cert, nil)
+
+    case Authorizations.get_by_grant(scope(socket), cert.user_id, cert.host_id, cert.login) do
+      nil -> {:noreply, put_flash(socket, :error, "Access entry not found.")}
+      auth -> revoke_cell(socket, auth)
+    end
+  end
+
+  def handle_event(event, _params, socket) when event in ~w(matrix-cert-save matrix-cert-revoke),
+    do: {:noreply, socket}
 
   def handle_event("matrix-more", %{"axis" => "rows"}, socket),
     do:
@@ -633,8 +659,72 @@ defmodule SsmWeb.AuthorizationsLive do
   defp matrix_toggle(socket, user_id, host_id, _login) when is_nil(user_id) or is_nil(host_id),
     do: {:noreply, socket}
 
-  defp matrix_toggle(socket, user_id, host_id, login),
-    do: toggle_grant(socket, user_id, host_id, login)
+  defp matrix_toggle(socket, user_id, host_id, login) do
+    if MapSet.member?(socket.assigns.ca_ids, user_id),
+      do: open_matrix_cert(socket, user_id, host_id, login),
+      else: toggle_grant(socket, user_id, host_id, login)
+  end
+
+  # a certificate authority's cell: a dialog for its principals instead of a toggle
+  defp open_matrix_cert(socket, user_id, host_id, login) do
+    if Enum.any?(socket.assigns.hosts, &(&1.id == host_id)) do
+      auth = Authorizations.get_by_grant(scope(socket), user_id, host_id, login)
+
+      cert = %{
+        user_id: user_id,
+        host_id: host_id,
+        login: login,
+        label: cell_label(socket, user_id, host_id, login),
+        exists: not is_nil(auth),
+        selected: (auth && auth.principals) || [],
+        errors: []
+      }
+
+      {:noreply, assign(socket, :matrix_cert, cert)}
+    else
+      {:noreply, put_flash(socket, :error, "Host not found.")}
+    end
+  end
+
+  # the row is read again: it may have been added or removed since the dialog opened
+  defp write_matrix_cert(socket, %{user_id: user_id, host_id: host_id, login: login}, picked) do
+    case Authorizations.get_by_grant(scope(socket), user_id, host_id, login) do
+      nil ->
+        attrs = %{user_id: user_id, host_id: host_id, login: login, principals: picked}
+        {:create, Authorizations.create_authorization(scope(socket), attrs, role(socket))}
+
+      auth ->
+        attrs = %{principals: picked}
+        {:update, Authorizations.update_authorization(scope(socket), auth, attrs, role(socket))}
+    end
+  end
+
+  defp save_matrix_cert(socket, cert, picked) do
+    case write_matrix_cert(socket, cert, picked) do
+      {action, {:ok, auth}} ->
+        log_auth_activity(socket, action, auth)
+        verb = if action == :create, do: "Added access", else: "Changed principals"
+
+        {:noreply,
+         socket
+         |> assign(:matrix_cert, nil)
+         |> reload_authorizations()
+         |> put_flash(
+           :info,
+           "#{verb}: #{cert.label}. The key lines reach the host at its next sync."
+         )}
+
+      {_action, {:error, %Ecto.Changeset{} = changeset}} ->
+        errors = Enum.map(changeset.errors, fn {_field, error} -> translate_error(error) end)
+        {:noreply, assign(socket, :matrix_cert, %{cert | selected: picked, errors: errors})}
+
+      {_action, {:error, :grant_row}} ->
+        {:noreply, socket |> assign(:matrix_cert, nil) |> put_flash(:error, @grant_row)}
+
+      {_action, {:error, {:grant_takeover, _}}} ->
+        {:noreply, put_flash(socket, :error, @grant_takeover)}
+    end
+  end
 
   defp presence(value) do
     case String.trim(value) do
@@ -666,21 +756,6 @@ defmodule SsmWeb.AuthorizationsLive do
   end
 
   defp form_principals(form), do: List.wrap(form[:principals].value)
-
-  # a principal admits a whole group: on a login other than root every
-  # member could log in as that account
-  defp personal_login_warning(login) when is_binary(login) do
-    case String.trim(login) do
-      login when login in ["", "root"] ->
-        nil
-
-      login ->
-        "Every member of the chosen groups can log in as #{login}. " <>
-          "Use certificate access on shared accounts only, never on a personal one."
-    end
-  end
-
-  defp personal_login_warning(_login), do: nil
 
   defp log_bulk_grant(socket, login, user_ids, host_ids, created, skipped) do
     Activity.log(%{
@@ -783,6 +858,13 @@ defmodule SsmWeb.AuthorizationsLive do
         read_only={read_only?(@current_user)}
         rows_limit={@rows_limit}
         cols_limit={@cols_limit}
+        principals={@matrix_principals}
+      />
+
+      <AccessMatrixComponents.cert_modal
+        :if={@matrix_cert}
+        cert={@matrix_cert}
+        principals={@principals}
       />
 
       <.stats_view
@@ -1177,53 +1259,6 @@ defmodule SsmWeb.AuthorizationsLive do
         <div class="stat-value text-2xl">{@host_count}</div>
       </div>
     </div>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :name, :string, required: true
-  attr :principals, :list, required: true
-  attr :selected, :list, required: true
-  attr :errors, :list, required: true
-  attr :warning, :string, default: nil
-
-  # The principals of a certificate authority's access row: one checkbox per
-  # catalog entry. The empty hidden value keeps the field in the params when
-  # nothing is ticked.
-  defp principal_picker(assigns) do
-    ~H"""
-    <fieldset id={@id} class="space-y-1">
-      <legend class="text-sm font-medium">Certificate principals</legend>
-      <p class="text-xs opacity-70">
-        A certificate of this authority with one of the ticked principals may log in.
-      </p>
-      <input type="hidden" name={@name} value="" />
-      <p :if={@principals == []} class="text-sm opacity-70">
-        The catalog is empty: add principals on the
-        <.link navigate={~p"/cert-authorities"} class="link">Certificate authorities</.link>
-        page.
-      </p>
-      <div class="grid gap-x-4 sm:grid-cols-2">
-        <label :for={principal <- @principals} class="label cursor-pointer justify-start gap-2">
-          <input
-            type="checkbox"
-            class="checkbox checkbox-sm"
-            id={"#{@id}-#{principal.name}"}
-            name={@name}
-            value={principal.name}
-            checked={principal.name in @selected}
-          />
-          <span class="font-mono text-sm">{principal.name}</span>
-          <span :if={principal.description} class="truncate text-xs opacity-60">
-            {principal.description}
-          </span>
-        </label>
-      </div>
-      <p :for={message <- @errors} class="text-sm text-error">{message}</p>
-      <div :if={@warning} id={"#{@id}-warning"} role="alert" class="alert alert-warning text-sm">
-        {@warning}
-      </div>
-    </fieldset>
     """
   end
 
