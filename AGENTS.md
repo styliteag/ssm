@@ -296,9 +296,12 @@ rows are SSH users, columns hosts, one login or `all` (view only counts). State 
 A click on a CA's cell (login view) opens `AccessMatrixComponents.cert_modal/1` (principals via
 `SsmWeb.PrincipalPicker`, shared with the Access form and bulk dialog): add, change principals
 (`update_authorization/4`, admin only through `Certs.Access.validate_role/2`) or revoke; the row is
-re-read in the event. Events `matrix-cert-save|matrix-cert-revoke` (write, blocked for viewers). `?view=principals` (`SsmWeb.PrincipalMatrixComponents`, read only)
+re-read in the event. Events `matrix-cert-save|matrix-cert-revoke` (write, blocked for viewers). `?view=principals` (`SsmWeb.PrincipalMatrixComponents`)
 is principals x hosts on the same `AccessMatrix.build/6` (rows `%{id: name, username: name}`, one entry per
-principal of a CA row) and sends the same `matrix-params|hide|more` events; `patch_matrix` keeps the view. Totals (hosts per user, users per host) are computed once in `build/6` over
+principal of a CA row) and sends the same `matrix-params|hide|more` events; `patch_matrix` keeps the view. Editing there (admin, one login,
+CA from `?ca=`, default first by name): `pmatrix-toggle` adds/removes one principal on that CA's row via
+`create_/update_authorization` (re-read in the event); the last principal removed deletes the row
+(`revoke_cell`). Its login list is every access entry's login, counted by principal entries. Totals (hosts per user, users per host) are computed once in `build/6` over
 the filtered axes; hiding empty rows/columns follows from them. DOM bound: 50 users x 20 hosts, "Show
 more" up to 100 x 50 (`rows_max`/`cols_max`). The template must not read the big `cells` map through an
 assign (change tracking compares it per access: 450 ms at 2,000 x 500) - `grid/4` hands it plain

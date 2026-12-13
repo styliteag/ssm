@@ -15,6 +15,7 @@ defmodule SsmWeb.AccessMatrix do
     * `?login=` the target login, `all` is the view-only count over all logins
     * `?kind=keys|ca` - only SSH users with keys (kind `person`) or only
       certificate authorities (kind `ca`, their rows carry principals)
+    * `?ca=` the certificate authority the principals view edits (its id)
 
   Totals are the number of hosts per user (row) and of users per host
   (column), over the filtered axes and computed once in `build/6`, not per
@@ -29,7 +30,8 @@ defmodule SsmWeb.AccessMatrix do
           col_sort: {:name | :total, dir()},
           hide_rows: boolean(),
           hide_cols: boolean(),
-          kind: :all | :keys | :ca
+          kind: :all | :keys | :ca,
+          ca: pos_integer() | nil
         }
 
   @sort_keys %{
@@ -53,9 +55,21 @@ defmodule SsmWeb.AccessMatrix do
       col_sort: Map.get(sorts, :col, @default_sort),
       hide_rows: "rows" in hide or params["authorized"] == "1",
       hide_cols: "cols" in hide,
-      kind: parse_kind(params["kind"])
+      kind: parse_kind(params["kind"]),
+      ca: parse_ca(params["ca"])
     }
   end
+
+  @doc "The `ca` URL value: a positive id, anything else is nil."
+  @spec parse_ca(term()) :: pos_integer() | nil
+  def parse_ca(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {id, ""} when id > 0 -> id
+      _ -> nil
+    end
+  end
+
+  def parse_ca(_value), do: nil
 
   @doc "The `kind` URL value: `keys`, `ca`, anything else is all."
   @spec parse_kind(term()) :: :all | :keys | :ca
@@ -106,6 +120,7 @@ defmodule SsmWeb.AccessMatrix do
     |> put_present("sort", sort_param(opts))
     |> put_present("hide", hide_param(opts))
     |> put_present("kind", kind_param(opts.kind))
+    |> put_present("ca", opts.ca && Integer.to_string(opts.ca))
   end
 
   defp kind_param(:all), do: nil

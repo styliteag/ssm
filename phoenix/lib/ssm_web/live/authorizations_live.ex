@@ -45,6 +45,9 @@ defmodule SsmWeb.AuthorizationsLive do
        matrix_cert: nil,
        matrix_principals: %{},
        principal_sources: %{},
+       principal_cas: [],
+       principal_ca: nil,
+       principal_ca_rows: %{},
        matrix_opts: AccessMatrix.parse(%{}),
        matrix_login: nil,
        rows_limit: AccessMatrix.rows_page(),
@@ -180,8 +183,10 @@ defmodule SsmWeb.AuthorizationsLive do
     |> build_matrix()
   end
 
-  # Principals x hosts (read only): one entry per principal of a certificate
-  # authority's row, so a cell counts the authorities that give it there.
+  # Principals x hosts: one entry per principal of a certificate authority's
+  # row, so a cell counts the authorities that give it there. The logins are
+  # those of every access entry (a first certificate access needs one), counted
+  # by principal entries; the selected authority's rows drive the editing.
   defp reload_principal_matrix(socket) do
     by_entry = Authorizations.principals_by_entry(scope(socket))
 
@@ -190,8 +195,15 @@ defmodule SsmWeb.AuthorizationsLive do
           name <- names,
           do: {name, host_id, login}
 
-    accounts = login_accounts(entries)
+    accounts = principal_login_accounts(Authorizations.access_entries(scope(socket)), entries)
     login = pick_login(socket.assigns.matrix_login_param, accounts)
+
+    cas =
+      socket.assigns.users
+      |> Enum.filter(&AccessMatrix.ca?/1)
+      |> Enum.sort_by(&String.downcase(&1.username))
+
+    ca_id = selected_ca(cas, socket.assigns.matrix_opts.ca)
     names = Enum.uniq(Ssm.Certs.principal_names() ++ Enum.map(entries, &elem(&1, 0)))
 
     matrix =
@@ -210,6 +222,33 @@ defmodule SsmWeb.AuthorizationsLive do
     |> assign(:matrix_login, login)
     |> assign(:matrix, matrix)
     |> assign(:principal_sources, principal_sources(socket, by_entry, login))
+    |> assign(:principal_cas, cas)
+    |> assign(:principal_ca, ca_id)
+    |> assign(:principal_ca_rows, ca_rows(by_entry, ca_id, login))
+  end
+
+  defp principal_login_accounts(all_entries, principal_entries) do
+    counts = Enum.frequencies_by(principal_entries, fn {_name, _host_id, login} -> login end)
+
+    all_entries
+    |> Enum.map(fn {_user_id, _host_id, login} -> login end)
+    |> Enum.uniq()
+    |> Enum.map(&{&1, Map.get(counts, &1, 0)})
+    |> Enum.sort_by(fn {login, count} -> {-count, login} end)
+  end
+
+  # the URL's authority while it is one, else the first by name
+  defp selected_ca([], _wanted), do: nil
+
+  defp selected_ca([first | _] = cas, wanted),
+    do: if(Enum.any?(cas, &(&1.id == wanted)), do: wanted, else: first.id)
+
+  # host_id => the principals of the selected authority's row there (one login)
+  defp ca_rows(_by_entry, nil, _login), do: %{}
+  defp ca_rows(_by_entry, _ca_id, "all"), do: %{}
+
+  defp ca_rows(by_entry, ca_id, login) do
+    for {{^ca_id, host_id, ^login}, names} <- by_entry, into: %{}, do: {host_id, names}
   end
 
   # {principal, host_id} => the authorities giving it (with the login in the all view)
@@ -386,7 +425,8 @@ defmodule SsmWeb.AuthorizationsLive do
         host: String.trim(params["host"] || ""),
         row_sort: sorts.row_sort,
         col_sort: sorts.col_sort,
-        kind: AccessMatrix.parse_kind(params["kind"])
+        kind: AccessMatrix.parse_kind(params["kind"]),
+        ca: AccessMatrix.parse_ca(params["ca"])
     }
 
     login = params["login"] || socket.assigns.matrix_login
@@ -422,6 +462,22 @@ defmodule SsmWeb.AuthorizationsLive do
 
   def handle_event(event, _params, socket) when event in ~w(matrix-cert-save matrix-cert-revoke),
     do: {:noreply, socket}
+
+  def handle_event("pmatrix-toggle", %{"principal" => name, "host-id" => host_id}, socket) do
+    %{principal_ca: ca_id, matrix_login: login} = socket.assigns
+    host_id = parse_id(host_id)
+
+    cond do
+      socket.assigns.current_user.role != "admin" ->
+        {:noreply, put_flash(socket, :error, "Certificate access may be set by an admin only.")}
+
+      editable_principal_cell?(socket, name, host_id) ->
+        toggle_principal(socket, ca_id, host_id, login, name)
+
+      true ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("matrix-more", %{"axis" => "rows"}, socket),
     do:
@@ -781,6 +837,57 @@ defmodule SsmWeb.AuthorizationsLive do
     end
   end
 
+  # a client's cell: the principals view with one login and an authority,
+  # a catalog principal and a host in scope
+  defp editable_principal_cell?(%{assigns: assigns}, name, host_id) do
+    assigns.view == "principals" and not is_nil(assigns.principal_ca) and
+      assigns.matrix_login != "all" and name in Ssm.Certs.principal_names() and
+      Enum.any?(assigns.hosts, &(&1.id == host_id))
+  end
+
+  # one principal of one authority's row: the first creates the row, the
+  # last one removed revokes it; the row is read again here
+  defp toggle_principal(socket, ca_id, host_id, login, name) do
+    label = "#{name} for #{cell_label(socket, ca_id, host_id, login)}"
+
+    case Authorizations.get_by_grant(scope(socket), ca_id, host_id, login) do
+      nil ->
+        attrs = %{user_id: ca_id, host_id: host_id, login: login, principals: [name]}
+        result = Authorizations.create_authorization(scope(socket), attrs, role(socket))
+        principal_written(socket, :create, result, "Added #{label}")
+
+      %Authorization{principals: [^name]} = auth ->
+        revoke_cell(socket, auth)
+
+      %Authorization{principals: principals} = auth ->
+        {changed, verb} =
+          if name in (principals || []),
+            do: {List.delete(principals, name), "Removed"},
+            else: {Enum.sort([name | principals || []]), "Added"}
+
+        attrs = %{principals: changed}
+        result = Authorizations.update_authorization(scope(socket), auth, attrs, role(socket))
+        principal_written(socket, :update, result, "#{verb} #{label}")
+    end
+  end
+
+  defp principal_written(socket, action, {:ok, auth}, message) do
+    log_auth_activity(socket, action, auth)
+
+    {:noreply,
+     socket
+     |> reload_authorizations()
+     |> put_flash(:info, "#{message}. The key lines change at the host's next sync.")}
+  end
+
+  defp principal_written(socket, _action, {:error, %Ecto.Changeset{} = changeset}, _message) do
+    errors = Enum.map_join(changeset.errors, "; ", fn {_field, e} -> translate_error(e) end)
+    {:noreply, put_flash(socket, :error, "Nothing changed: #{errors}.")}
+  end
+
+  defp principal_written(socket, _action, {:error, _reason}, _message),
+    do: {:noreply, put_flash(socket, :error, "Nothing changed.")}
+
   defp presence(value) do
     case String.trim(value) do
       "" -> nil
@@ -930,6 +1037,12 @@ defmodule SsmWeb.AuthorizationsLive do
         login={@matrix_login}
         login_accounts={@login_accounts}
         sources={@principal_sources}
+        cas={@principal_cas}
+        ca={@principal_ca}
+        ca_rows={@principal_ca_rows}
+        editable={
+          @current_user.role == "admin" and @matrix_login != "all" and not is_nil(@principal_ca)
+        }
         rows_limit={@rows_limit}
         cols_limit={@cols_limit}
       />

@@ -1,15 +1,19 @@
 defmodule SsmWeb.PrincipalMatrixComponents do
   @moduledoc """
-  The Access page's principals x hosts matrix (`?view=principals`), read
-  only: a cell counts the certificate authorities whose access on that host
-  (as the chosen login, or any login in the `all` view) carries the
-  principal, and names them on hover. The data is `SsmWeb.AccessMatrix`
-  with principals as rows; the controls send the user matrix's events
-  (`matrix-params`, `matrix-hide`, `matrix-more`), and principals are
-  changed in the user matrix's certificate dialog or the list.
+  The Access page's principals x hosts matrix (`?view=principals`). In the
+  `all` logins view a cell counts the certificate authorities whose access
+  on that host carries the principal. With one login, an admin edits the
+  selected authority (`?ca=`): a cell shows whether its access there carries
+  the principal and a click (`pmatrix-toggle`) adds or removes it - the
+  first principal creates the access, the last one revokes it (asked
+  first). The hover names every authority. The data is
+  `SsmWeb.AccessMatrix` with principals as rows; the controls send the user
+  matrix's events (`matrix-params`, `matrix-hide`, `matrix-more`).
   """
 
   use SsmWeb, :html
+
+  import SsmWeb.PrincipalPicker, only: [personal_login_warning: 1]
 
   alias SsmWeb.AccessMatrix
   alias SsmWeb.AccessMatrixComponents
@@ -21,6 +25,10 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   attr :sources, :map, required: true, doc: "`{principal, host_id}` => authority labels"
   attr :rows_limit, :integer, required: true
   attr :cols_limit, :integer, required: true
+  attr :cas, :list, default: [], doc: "the certificate authorities, by name"
+  attr :ca, :integer, default: nil, doc: "the selected authority's id"
+  attr :ca_rows, :map, default: %{}, doc: "host_id => the selected authority's principals there"
+  attr :editable, :boolean, default: false
 
   def principal_matrix(assigns) do
     rows = Enum.take(assigns.matrix.rows, assigns.rows_limit)
@@ -28,7 +36,9 @@ defmodule SsmWeb.PrincipalMatrixComponents do
 
     assigns =
       assign(assigns,
-        grid: grid(assigns.matrix, assigns.sources, rows, cols),
+        grid: grid(assigns, rows, cols),
+        ca_name: Enum.find_value(assigns.cas, &(&1.id == assigns.ca && &1.username)),
+        login_text: if(assigns.login == "all", do: "as any login", else: "as #{assigns.login}"),
         col_heads: Enum.map(cols, &{&1, Map.get(assigns.matrix.col_totals, &1.id, 0)}),
         shown_rows: length(rows),
         shown_cols: length(cols),
@@ -38,7 +48,7 @@ defmodule SsmWeb.PrincipalMatrixComponents do
 
     ~H"""
     <div id="principal-matrix" class="space-y-3">
-      <.controls opts={@opts} login={@login} login_accounts={@login_accounts} />
+      <.controls opts={@opts} login={@login} login_accounts={@login_accounts} cas={@cas} ca={@ca} />
 
       <p :if={@matrix.cols == [] or @matrix.rows == []} id="pmatrix-empty" class="text-sm opacity-60">
         {if @matrix.rows == [],
@@ -83,10 +93,29 @@ defmodule SsmWeb.PrincipalMatrixComponents do
                 {total}
               </td>
               <td
-                :for={{host, cas} <- cells}
+                :for={{host, cas, on} <- cells}
                 class="border border-base-300/50 p-0.5 text-center"
               >
+                <button
+                  :if={@editable}
+                  id={"pmatrix-cell-#{name}-#{host.id}"}
+                  type="button"
+                  class={[
+                    "btn btn-square btn-xs border-0",
+                    (on && "btn-success bg-success/20 text-success hover:bg-success/40") ||
+                      "btn-ghost text-base-content/25 hover:text-primary"
+                  ]}
+                  phx-click="pmatrix-toggle"
+                  phx-value-principal={name}
+                  phx-value-host-id={host.id}
+                  data-confirm={toggle_confirm(name, host, @ca_name, @login, on)}
+                  title={cell_title(name, host, cas)}
+                >
+                  <.icon :if={on} name="hero-check" class="size-3.5" />
+                  <.icon :if={!on} name="hero-x-mark" class="size-3.5" />
+                </button>
                 <span
+                  :if={!@editable}
                   id={"pmatrix-cell-#{name}-#{host.id}"}
                   class={[
                     "badge badge-sm",
@@ -118,26 +147,42 @@ defmodule SsmWeb.PrincipalMatrixComponents do
         </.button>
       </div>
 
-      <p class="text-xs opacity-80">
-        A cell counts the certificate authorities that give the principal on the host {if @login ==
-                                                                                            "all",
-                                                                                          do:
-                                                                                            "as any login",
-                                                                                          else:
-                                                                                            "as #{@login}"}; hover it for their names.
-        View only: change principals in the Matrix view (a certificate authority's cell) or the list.
+      <p :if={@editable} id="pmatrix-mode" class="text-xs opacity-80">
+        <strong>Editable.</strong>
+        A click adds or removes the principal on {@ca_name}'s access {@login_text} (removing asks
+        first; the last principal revokes the access). A host gets the change at its next sync.
+        Hover a cell for every authority that gives the principal there.
+      </p>
+      <p :if={!@editable} id="pmatrix-mode" class="text-xs opacity-80">
+        <strong>View only.</strong>
+        A cell counts the certificate authorities that give the principal on the host {@login_text}; hover it for their names.
+        <span :if={@login == "all"}>Pick a login to edit.</span>
       </p>
     </div>
     """
   end
 
-  # plain visible data, as in the user matrix: the template reads no big map
-  defp grid(matrix, sources, rows, cols) do
+  # plain visible data, as in the user matrix: the template reads no big map;
+  # `on` is whether the selected authority's access there carries the principal
+  defp grid(%{matrix: matrix, sources: sources, ca_rows: ca_rows}, rows, cols) do
     for %{id: name} <- rows do
-      cells = for host <- cols, do: {host, Map.get(sources, {name, host.id}, [])}
+      cells =
+        for host <- cols do
+          {host, Map.get(sources, {name, host.id}, []), name in Map.get(ca_rows, host.id, [])}
+        end
+
       {name, Map.get(matrix.row_totals, name, 0), cells}
     end
   end
+
+  # removing asks first (the last principal revokes the access); adding asks
+  # only on a personal login, where a principal admits a whole group
+  defp toggle_confirm(name, host, ca, login, true) do
+    "Remove #{name} from #{ca} on #{host.name} as #{login}? If it is the last principal " <>
+      "there, the access is revoked. The key lines change at the next sync."
+  end
+
+  defp toggle_confirm(_name, _host, _ca, login, false), do: personal_login_warning(login)
 
   defp cell_title(name, host, []), do: "#{name} on #{host.name}: no certificate authority"
   defp cell_title(name, host, cas), do: "#{name} on #{host.name}: #{Enum.join(cas, ", ")}"
@@ -145,6 +190,8 @@ defmodule SsmWeb.PrincipalMatrixComponents do
   attr :opts, :map, required: true
   attr :login, :string, required: true
   attr :login_accounts, :list, required: true
+  attr :cas, :list, required: true
+  attr :ca, :integer, default: nil
 
   defp controls(assigns) do
     ~H"""
@@ -190,6 +237,16 @@ defmodule SsmWeb.PrincipalMatrixComponents do
               [{"all logins", "all"}] ++
                 Enum.map(@login_accounts, fn {login, count} -> {"#{login} (#{count})", login} end)
             }
+          />
+        </div>
+        <div :if={@cas != []} class="w-56">
+          <.input
+            type="select"
+            id="pmatrix-ca"
+            name="ca"
+            value={@ca}
+            label="Certificate authority"
+            options={Enum.map(@cas, &{&1.username, &1.id})}
           />
         </div>
       </form>

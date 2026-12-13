@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Access page, Principals view: an admin edits it. Pick a target login and a certificate
+  authority; a click on a cell adds the principal to that authority's access on the host or
+  removes it. The first principal creates the access, removing the last one revokes it, and
+  every removal asks first. A login other than root warns before a principal is added. The
+  "all logins" view still only counts.
+
 ## [4.19.3] - 2026-12-13
 
 ### Added

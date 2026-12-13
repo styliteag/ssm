@@ -103,7 +103,8 @@ defmodule SsmWeb.AccessMatrixTest do
         "f" => %{"host" => "web"},
         "sort" => "row_total:desc,host:desc",
         "hide" => "rows,cols",
-        "kind" => "ca"
+        "kind" => "ca",
+        "ca" => "7"
       }
 
       assert AccessMatrix.to_query(AccessMatrix.parse(params), "deploy") == params
