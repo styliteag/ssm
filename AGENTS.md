@@ -117,6 +117,11 @@ account (uid 0, `/root`); the listing names the file in `$HOME` after the login 
 (`LOGNAME`, `pfsense_ssh_login`), so the host's SSH user may be `admin` or `root` and the access goes
 to that login; the other name is refused as `unsafe (shared_home)`. Reads stay on the file. Tested against a simulated box
 (`test/ssm/ssh/script_firewall_test.exs`); on the real boxes only the read side was run.
+TrueNAS (SCALE: kernel `+truenas`, CORE: `TRUENAS`) is the same kind (`firewall_kind` `truenas`):
+with `midclt` and `python3` a write is `midclt call user.update <id> {"sshpubkey": …}` (JSON from
+`python3 -I`, run in `/`; user found by `user.query` name, mapped by name and uid as above) and the
+middleware writes the file; without them it stays host-wide readonly (`Product is Truenas
+Scale|Core`). Simulated in `test/ssm/ssh/script_truenas_test.exs`; on a real box only reads were run.
 Sync and readonly markers (`Ssm.Diffs.sync_host/2`): a host-wide marker (`system_readonly`, vendor
 platform) stops a sync before any write; a login's own `~/.ssh/user_readonly` counts only when root
 owns it (`script.sh` `user_readonly_state`, `find -user 0`), inside a `~/.ssh` that root owns and

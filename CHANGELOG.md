@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- TrueNAS (SCALE and CORE) is no longer readonly: ssm writes a login's keys through the TrueNAS
+  middleware (`midclt call user.update`, the user's "Authorized Keys"), and TrueNAS writes the
+  file itself, so the keys survive changes in the TrueNAS UI and upgrades. As on OPNsense and
+  pfSense: only key lines are accepted, the keys from before are kept in a backup file at the
+  first write, and if the file does not end up with exactly the new keys, the old ones are put
+  back and the sync fails. A login without a TrueNAS user stays readonly. A TrueNAS without
+  `midclt` or `python3` stays readonly as before.
+
 ## [4.19.4] - 2026-12-13
 
 ### Added

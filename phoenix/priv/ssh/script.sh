@@ -288,12 +288,15 @@ random_suffix() {
 }
 
 # ---------------------------------------------------------------------------
-# Firewalls (OPNsense, pfSense). The box writes every authorized_keys from
-# its configuration (config.xml, field authorizedkeys of the user), so a
-# file ssm wrote would be replaced at the next change. There ssm writes the
-# field with the box's own PHP code and lets the box write the file:
+# Firewalls (OPNsense, pfSense) and TrueNAS. The box writes every
+# authorized_keys from its configuration (config.xml, field authorizedkeys
+# of the user; on TrueNAS the user's sshpubkey in its database), so a file
+# ssm wrote would be replaced at the next change. There ssm writes the
+# field with the box's own code and lets the box write the file:
 #   OPNsense  model OPNsense\Auth\User, then "configctl auth sync user"
 #   pfSense   system/user in the configuration, local_user_set, write_config
+#   TrueNAS   midclt call user.update <id> {"sshpubkey": ...} (the middleware
+#             writes the file), JSON built by python3
 # Reads stay on the file (it is what sshd uses). A login is managed only
 # when a user of the configuration has its uid (root on OPNsense; admin on
 # pfSense, whose keys the login root uses too); any other login is readonly.
@@ -302,23 +305,28 @@ random_suffix() {
 firewall_marker=".ssm_managed"
 firewall_not_configured="not a user in the firewall's configuration"
 
-# "opnsense", "pfsense" or "". SSM_SYSROOT is a prefix for the tests.
+# "opnsense", "pfsense", "truenas" or "". SSM_SYSROOT is a prefix for the
+# tests. TrueNAS names itself in the kernel: "+truenas" on SCALE, "TRUENAS"
+# on CORE.
 firewall_kind() {
     sysroot="${SSM_SYSROOT:-}"
     if [ -f "${sysroot}/usr/local/opnsense/version/core" ]; then
         echo "opnsense"
     elif grep -qs "pfSense" "${sysroot}/etc/platform"; then
         echo "pfsense"
+    elif uname -a 2>/dev/null | grep -qs -e "+truenas " -e "TRUENAS"; then
+        echo "truenas"
     fi
 }
 
-# True on a firewall whose configuration ssm can change: php is there, on
-# OPNsense configctl too. php and configctl come from root's PATH, which
-# only root can change.
+# True on a box whose configuration ssm can change: php is there, on
+# OPNsense configctl too; on TrueNAS midclt and python3. They come from
+# root's PATH, which only root can change.
 firewall_driver() {
     case "$(firewall_kind)" in
         opnsense) command -v php >/dev/null 2>&1 && command -v configctl >/dev/null 2>&1 ;;
         pfsense) command -v php >/dev/null 2>&1 ;;
+        truenas) command -v midclt >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 ;;
         *) return 1 ;;
     esac
 }
@@ -408,6 +416,41 @@ foreach ($users as $i => $u) {
 }
 exit(3);
 PHP
+            )
+            ;;
+        truenas)
+            # python3 -I: no PYTHON* variables, no module from the current
+            # directory; the program comes on stdin, midclt gets none
+            (cd / && SSM_FW_OP="$1" SSM_FW_USER="${2:-}" SSM_FW_KEYS="${3:-}" \
+                python3 -I - <<'PY'
+import json, os, subprocess, sys
+op = os.environ.get("SSM_FW_OP", "")
+name = os.environ.get("SSM_FW_USER", "")
+def mid(*args):
+    out = subprocess.run(["midclt", "call"] + list(args), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, check=True).stdout
+    return json.loads(out or b"null")
+try:
+    if op == "users":
+        for u in mid("user.query", "[]", json.dumps({"select": ["uid", "username"]})):
+            sys.stdout.write("%s:%s\n" % (u["uid"], u["username"]))
+        sys.exit(0)
+    found = mid("user.query", json.dumps([["username", "=", name]]),
+                json.dumps({"select": ["id", "username", "sshpubkey"]}))
+    if len(found) != 1:
+        sys.exit(3)
+    if op == "get":
+        sys.stdout.write((found[0].get("sshpubkey") or "").replace("\r", ""))
+        sys.exit(0)
+    if op == "set":
+        keys = os.environ.get("SSM_FW_KEYS", "")
+        mid("user.update", str(found[0]["id"]), json.dumps({"sshpubkey": keys}))
+        sys.exit(0)
+except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as e:
+    sys.stderr.write("midclt: %s\n" % e)
+    sys.exit(1)
+sys.exit(2)
+PY
             )
             ;;
         *) return 2 ;;
@@ -567,24 +610,19 @@ firewall_set_keys() {
 platform_condition() {
     # A firewall without php: nothing ssm could write the configuration
     # with, and a file ssm wrote would be replaced by the box
+    # (TrueNAS: without midclt or python3)
     if [ -n "$(firewall_kind)" ] && ! firewall_driver; then
-        if [ "$(firewall_kind)" = "pfsense" ]; then
-            echo "Product is pfSense"
-        else
-            echo "Product is OPNsense"
-        fi
-        return 0
-    fi
-
-    # Truenas core
-    if uname -a | grep -qs "TRUENAS"; then
-        echo "Product is Truenas Core"
-        return 0
-    fi
-
-    # Truenas Scale
-    if uname -a | grep -qs "+truenas "; then
-        echo "Product is Truenas Scale"
+        case "$(firewall_kind)" in
+            pfsense) echo "Product is pfSense" ;;
+            opnsense) echo "Product is OPNsense" ;;
+            truenas)
+                if uname -a | grep -qs "TRUENAS"; then
+                    echo "Product is Truenas Core"
+                else
+                    echo "Product is Truenas Scale"
+                fi
+                ;;
+        esac
         return 0
     fi
 
