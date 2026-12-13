@@ -45,6 +45,7 @@ defmodule SsmWeb.DiffLive do
   alias Ssm.Users.KeyParser
   alias Ssm.Users.UserKey
   alias SsmWeb.ErrorText
+  alias SsmWeb.HostForm
   alias SsmWeb.HostKeyDialog
   alias SsmWeb.Layouts
   alias SsmWeb.StatusText
@@ -87,6 +88,7 @@ defmodule SsmWeb.DiffLive do
       |> assign(detail: nil, detail_error: nil, detail_loading: false)
       |> assign(key_owners: %{}, host_auths: %{}, keyfiles: %{}, unknown_key: nil)
       |> assign(remove_user: nil, host_key: nil, host_key_busy: false)
+      |> assign(host_form: nil, managed: nil)
       |> assign(diff_search: "", diff_sort: nil, diff_filter: "all")
 
     {:ok, socket}
@@ -178,8 +180,6 @@ defmodule SsmWeb.DiffLive do
 
   defp summarize(%HostDiff{} = diff), do: HostStatus.from_sync_status(SyncCheck.status(diff))
 
-  # A login whose home does not exist on the host (an inactive HA node, an
-  # unmounted pool) has nothing to compare; the page puts it aside.
   # red when the key changed, yellow while it is not pinned
   defp host_key_button_class({:host_key_changed, _}, _host), do: "btn-error"
 
@@ -187,6 +187,8 @@ defmodule SsmWeb.DiffLive do
     if Ssm.Hosts.PinState.of(host) == :confirmed, do: "btn-ghost", else: "btn-warning"
   end
 
+  # A login whose home does not exist on the host (an inactive HA node, an
+  # unmounted pool) has nothing to compare; the page puts it aside.
   defp available_logins(nil), do: []
   defp available_logins(diff), do: Enum.reject(diff.logins, &home_missing?/1)
 
@@ -260,6 +262,29 @@ defmodule SsmWeb.DiffLive do
     {:noreply,
      socket
      |> assign(detail_loading: false, detail_error: ErrorText.crashed("Reading the host", reason))}
+  end
+
+  def handle_async(:forget_login, {:ok, {host, login, result}}, socket) do
+    socket = update(socket, :managed, &(&1 && %{&1 | busy: false}))
+
+    case result do
+      {:ok, _} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Forgot login #{login} on #{host.name}.")
+         |> assign(:managed, HostForm.managed(host))}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Login #{login} kept: #{HostForm.forget_error(reason)}")}
+    end
+  end
+
+  def handle_async(:forget_login, {:exit, reason}, socket) do
+    {:noreply,
+     socket
+     |> update(:managed, &(&1 && %{&1 | busy: false}))
+     |> put_flash(:error, ErrorText.crashed("Forgetting the login", reason))}
   end
 
   # host key dialog: the probe, the pin and the accept run here; the state
@@ -445,6 +470,79 @@ defmodule SsmWeb.DiffLive do
      socket
      |> cancel_async(:detail)
      |> assign(detail_loading: false, detail_error: "Reading the host was cancelled.")}
+  end
+
+  # Edit, enable/disable and managed logins of the selected host, as on the
+  # hosts page (SsmWeb.HostForm); the host is re-read through the scope.
+  def handle_event("host-edit-open", _params, socket) do
+    with %Host{} = host <- fresh_selected(socket),
+         false <- read_only?(socket),
+         {:ok, edit} <- HostForm.edit(scope(socket), host) do
+      {:noreply, assign(socket, :host_form, edit)}
+    else
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "host-validate",
+        %{"host" => params},
+        %{assigns: %{host_form: %{} = f}} = socket
+      ),
+      do:
+        {:noreply, assign(socket, :host_form, %{f | form: HostForm.validate(f.editing, params)})}
+
+  def handle_event("host-save", %{"host" => params}, %{assigns: %{host_form: %{} = f}} = socket) do
+    case fresh_host(socket, f.editing.id) do
+      %Host{} = host -> {:noreply, save_host(socket, host, params)}
+      nil -> {:noreply, socket |> assign(:host_form, nil) |> put_flash(:error, "Host not found.")}
+    end
+  end
+
+  def handle_event("host-cancel", _params, socket),
+    do: {:noreply, assign(socket, :host_form, nil)}
+
+  def handle_event("host-toggle", _params, socket) do
+    with %Host{} = host <- fresh_selected(socket),
+         false <- read_only?(socket),
+         {:ok, updated, action} <- HostForm.toggle_disabled(scope(socket), host, actor(socket)) do
+      {:noreply,
+       socket
+       |> put_flash(:info, "Host #{updated.name} #{action}d.")
+       |> host_changed(host, updated)}
+    else
+      {:error, reason} -> {:noreply, put_flash(socket, :error, HostForm.error_text(reason))}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("managed-logins-open", _params, socket) do
+    case fresh_selected(socket) do
+      %Host{} = host ->
+        if admin?(socket),
+          do: {:noreply, assign(socket, :managed, HostForm.managed(host))},
+          else: {:noreply, socket}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("managed-logins-close", _params, socket),
+    do: {:noreply, assign(socket, :managed, nil)}
+
+  def handle_event("forget-login", %{"host-id" => id, "login" => login}, socket)
+      when is_binary(login) do
+    case fresh_host(socket, id) do
+      %Host{} = host ->
+        if admin?(socket),
+          do: {:noreply, start_forget_login(socket, host, login)},
+          else: {:noreply, socket}
+
+      nil ->
+        {:noreply, put_flash(socket, :error, "Host not found.")}
+    end
   end
 
   def handle_event("host-key-open", _params, socket) do
@@ -774,6 +872,72 @@ defmodule SsmWeb.DiffLive do
 
   defp fresh_selected(%{assigns: %{selected: %Host{id: id}}} = socket), do: fresh_host(socket, id)
   defp fresh_selected(_socket), do: nil
+
+  ## Host edit helpers
+
+  defp actor(socket), do: socket.assigns.current_user.actor
+
+  defp save_host(socket, host, params) do
+    case HostForm.update(scope(socket), host, params, admin?(socket), actor(socket)) do
+      {:ok, updated} ->
+        socket
+        |> assign(:host_form, nil)
+        |> put_flash(:info, "Host #{updated.name} updated.")
+        |> host_changed(host, updated)
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        update(socket, :host_form, &%{&1 | form: to_form(changeset)})
+
+      {:error, reason} ->
+        socket |> assign(:host_form, nil) |> put_flash(:error, HostForm.error_text(reason))
+    end
+  end
+
+  # The host changed: refresh its list entry and status. Disabling stops a
+  # read and empties the detail; enabling reads the host as opening it does.
+  defp host_changed(socket, old, updated) do
+    socket =
+      socket
+      |> update(:hosts, fn hosts ->
+        Enum.map(hosts, &if(&1.id == updated.id, do: updated, else: &1))
+      end)
+      |> update(:checks, &if(updated.disabled, do: Map.delete(&1, updated.id), else: &1))
+      |> assign(:selected, updated)
+
+    socket =
+      update(socket, :statuses, fn statuses ->
+        cached = StatusCache.all()[updated.id]
+
+        Map.put(
+          statuses,
+          updated.id,
+          HostStatus.derive(updated, cached, socket.assigns.checks[updated.id])
+        )
+      end)
+
+    cond do
+      old.disabled == updated.disabled ->
+        socket
+
+      updated.disabled ->
+        socket
+        |> cancel_async(:detail)
+        |> assign(detail: nil, detail_error: nil, detail_loading: false, host_key: nil)
+
+      true ->
+        start_detail_async(socket, updated)
+    end
+  end
+
+  defp start_forget_login(socket, host, login) do
+    actor = actor(socket)
+
+    socket
+    |> update(:managed, &(&1 && %{&1 | busy: true}))
+    |> start_async(:forget_login, fn ->
+      {host, login, ManagedLogins.forget(host, login, actor)}
+    end)
+  end
 
   ## Host key dialog helpers
 
@@ -1433,6 +1597,11 @@ defmodule SsmWeb.DiffLive do
               >
                 <.icon name="hero-key" class="size-4" /> Host key
               </button>
+              <.host_menu
+                :if={@current_user.role != "viewer"}
+                host={@selected}
+                admin={@current_user.role == "admin"}
+              />
               <button
                 id="refresh-diff"
                 class="btn btn-ghost btn-sm"
@@ -1463,7 +1632,8 @@ defmodule SsmWeb.DiffLive do
           </div>
 
           <p :if={@selected.disabled} class="text-sm opacity-70">
-            Host is disabled — no diff operations available.
+            Host is disabled — no diff operations available. Enable it in the menu
+            (<.icon name="hero-ellipsis-vertical" class="size-3" />).
           </p>
 
           <div :if={@detail_error} class="alert alert-error text-sm" id="diff-detail-error">
@@ -1525,6 +1695,22 @@ defmodule SsmWeb.DiffLive do
           </details>
         </div>
       </section>
+
+      <.modal :if={@host_form} id="host-modal" on_cancel={JS.push("host-cancel")}>
+        <:title>Edit host</:title>
+        <HostForm.host_form
+          form={@host_form.form}
+          editing={@host_form.editing}
+          jump_candidates={@host_form.jump_candidates}
+          admin={@current_user.role == "admin"}
+          global={Ssm.Scope.global?(Ssm.Scope.of(@current_user))}
+          change="host-validate"
+          submit="host-save"
+          cancel="host-cancel"
+        />
+      </.modal>
+
+      <SsmWeb.ManagedLoginsComponents.managed_logins_modal :if={@managed} managed={@managed} />
 
       <HostKeyDialog.host_key_modal
         :if={@host_key && @selected}
@@ -1654,6 +1840,50 @@ defmodule SsmWeb.DiffLive do
     </Layouts.app>
     """
   end
+
+  attr :host, :map, required: true
+  attr :admin, :boolean, required: true
+
+  # the selected host's edit, enable/disable and managed logins (as on the
+  # hosts page); a menu entry pushes its event and closes the menu
+  defp host_menu(assigns) do
+    ~H"""
+    <details
+      id="host-menu"
+      class="dropdown dropdown-end"
+      data-popover
+      data-menu
+      phx-mounted={JS.ignore_attributes(["open"])}
+    >
+      <summary class="btn btn-ghost btn-sm list-none" title="More actions" aria-label="More actions">
+        <.icon name="hero-ellipsis-vertical" class="size-4" />
+      </summary>
+      <ul class="menu dropdown-content z-30 w-52 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
+        <li>
+          <button id="host-edit-open" phx-click={menu_click("host-edit-open")}>
+            <.icon name="hero-pencil-square" class="size-4" /> Edit host
+          </button>
+        </li>
+        <li>
+          <button id="host-toggle" phx-click={menu_click("host-toggle")}>
+            <.icon
+              name={if @host.disabled, do: "hero-power", else: "hero-no-symbol"}
+              class="size-4"
+            />
+            {if @host.disabled, do: "Enable host", else: "Disable host"}
+          </button>
+        </li>
+        <li :if={@admin}>
+          <button id="managed-logins-open" phx-click={menu_click("managed-logins-open")}>
+            <.icon name="hero-user-group" class="size-4" /> Managed logins (admin)
+          </button>
+        </li>
+      </ul>
+    </details>
+    """
+  end
+
+  defp menu_click(event), do: event |> JS.push() |> JS.remove_attribute("open", to: "#host-menu")
 
   attr :login, :map, required: true
   attr :keyfiles, :map, required: true

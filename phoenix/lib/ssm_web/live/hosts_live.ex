@@ -37,14 +37,12 @@ defmodule SsmWeb.HostsLive do
   alias Ssm.Hosts.PinState
   alias Ssm.Scope
   alias SsmWeb.ErrorText
+  alias SsmWeb.HostForm
   alias SsmWeb.Layouts
   alias SsmWeb.StatusText
 
   @filters ~w(active all online offline unknown disabled pending)
-  @jump_host_locked "Read-only: this host is the jump host of other hosts, " <>
-                      "so only an account that sees all hosts may change it."
-  @outside_scope "Not available: your account is limited to some customers or host groups, " <>
-                   "and this would act outside your scope."
+  @outside_scope HostForm.outside_scope()
 
   @page_size 100
 
@@ -237,15 +235,9 @@ defmodule SsmWeb.HostsLive do
         {:noreply, put_flash(socket, :error, "Host not found.")}
 
       host ->
-        if Hosts.editable?(scope(socket), host) do
-          {:noreply,
-           assign(socket,
-             form: to_form(Hosts.change_host(host)),
-             editing: host,
-             jump_candidates: Hosts.jump_candidates(scope(socket), host)
-           )}
-        else
-          {:noreply, put_flash(socket, :error, @jump_host_locked)}
+        case HostForm.edit(scope(socket), host) do
+          {:ok, edit} -> {:noreply, assign(socket, edit)}
+          {:error, text} -> {:noreply, put_flash(socket, :error, text)}
         end
     end
   end
@@ -255,30 +247,22 @@ defmodule SsmWeb.HostsLive do
   end
 
   def handle_event("validate", %{"host" => params}, socket) do
-    changeset =
-      (socket.assigns.editing || %Host{})
-      |> Hosts.change_host(normalize_params(params))
-      |> Map.put(:action, :validate)
-
-    {:noreply, assign(socket, form: to_form(changeset))}
+    {:noreply, assign(socket, form: HostForm.validate(socket.assigns.editing, params))}
   end
 
   def handle_event("save", _params, %{assigns: %{editing: nil, global: false}} = socket),
     do: {:noreply, put_flash(socket, :error, @outside_scope)}
 
   def handle_event("save", %{"host" => params}, socket) do
-    params = params |> normalize_params() |> jump_via_for(socket)
-
     result =
       case socket.assigns.editing do
-        nil -> Hosts.create_host(params)
-        host -> update_in_scope(socket, host, params)
+        nil -> create_host(socket, params)
+        host -> HostForm.update(scope(socket), host, params, socket.assigns.admin, actor(socket))
       end
 
     case result do
       {:ok, host} ->
         action = if socket.assigns.editing, do: :update, else: :create
-        log_host_activity(socket, action, host)
 
         {:noreply,
          socket
@@ -323,10 +307,7 @@ defmodule SsmWeb.HostsLive do
 
   def handle_event("toggle_disabled", %{"id" => id}, socket) do
     with %Host{} = host <- Hosts.get_host(scope(socket), parse_id(id)),
-         {:ok, updated} <- Hosts.update_host(scope(socket), host, %{disabled: !host.disabled}) do
-      action = if updated.disabled, do: :disable, else: :enable
-      log_host_activity(socket, action, updated)
-
+         {:ok, updated, action} <- HostForm.toggle_disabled(scope(socket), host, actor(socket)) do
       # the host's status was forgotten (Ssm.HostStatus); so is its test here
       {:noreply,
        socket
@@ -521,7 +502,8 @@ defmodule SsmWeb.HostsLive do
          |> open_managed(host)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Login #{login} kept: #{forget_error(reason)}")}
+        {:noreply,
+         put_flash(socket, :error, "Login #{login} kept: #{HostForm.forget_error(reason)}")}
     end
   end
 
@@ -553,12 +535,7 @@ defmodule SsmWeb.HostsLive do
       "To take access away, delete the access entries and sync first, then delete the host."
   end
 
-  defp open_managed(socket, host),
-    do: assign(socket, :managed, %{host: host, logins: ManagedLogins.list(host.id), busy: false})
-
-  defp forget_error(:managed_login_not_found), do: "it is not managed (any more)."
-  defp forget_error({_tag, message}) when is_binary(message), do: message
-  defp forget_error(reason), do: ErrorText.reason(reason)
+  defp open_managed(socket, host), do: assign(socket, :managed, HostForm.managed(host))
 
   defp put_conn_result(socket, host_id, result) do
     socket
@@ -664,15 +641,6 @@ defmodule SsmWeb.HostsLive do
   defp pin_error({_code, message}) when is_binary(message), do: message
   defp pin_error(reason), do: ErrorText.reason(reason)
 
-  # A cleared select posts `""`; Ecto's cast treats `""` as a missing value
-  # rather than an explicit nil, so map it here (the jump_via pattern).
-  defp normalize_params(params) do
-    Map.update(params, "jump_via", nil, fn
-      "" -> nil
-      value -> value
-    end)
-  end
-
   defp parse_id(id) do
     case Integer.parse(to_string(id)) do
       {id, ""} -> id
@@ -680,23 +648,18 @@ defmodule SsmWeb.HostsLive do
     end
   end
 
-  # Jump hosts are global objects (ADR-0012 §3): only an admin sets or
-  # changes `jump_via`; for everyone else the field keeps its stored value.
-  defp jump_via_for(params, %{assigns: %{admin: true}}), do: params
-  defp jump_via_for(params, _socket), do: Map.delete(params, "jump_via")
+  defp create_host(socket, params) do
+    with {:ok, host} <- Hosts.create_host(HostForm.save_params(params, socket.assigns.admin)) do
+      log_host_activity(socket, :create, host)
+      {:ok, host}
+    end
+  end
 
-  # Re-read through the scope (`Hosts.update_host/3`): the host may have left
-  # it since the form opened; a scoped user's connection fields are dropped.
-  defp update_in_scope(socket, host, params), do: Hosts.update_host(scope(socket), host, params)
+  defp actor(socket), do: socket.assigns.current_user.actor
 
-  defp host_error(:not_found), do: "Host not found."
-  defp host_error(:jump_host), do: @jump_host_locked
+  defp host_error(reason), do: HostForm.error_text(reason)
 
-  defp host_error({:jump_host_in_use, names}),
-    do: "Cannot delete this host: it is the jump host of #{Enum.join(names, ", ")}."
-
-  defp log_host_activity(socket, action, host),
-    do: Entries.host(action, host, socket.assigns.current_user.actor)
+  defp log_host_activity(socket, action, host), do: Entries.host(action, host, actor(socket))
 
   defp status_title(:disabled), do: "Disabled — all SSH operations blocked"
   defp status_title(:unchecked), do: "Not checked yet — run the diff viewer or a connection test"
@@ -981,7 +944,7 @@ defmodule SsmWeb.HostsLive do
 
       <.modal :if={@form} id="host-modal" on_cancel={JS.push("cancel")}>
         <:title>{if @editing, do: "Edit host", else: "New host"}</:title>
-        <.host_modal_body
+        <HostForm.host_form
           form={@form}
           editing={@editing}
           jump_candidates={@jump_candidates}
@@ -1084,71 +1047,5 @@ defmodule SsmWeb.HostsLive do
     event
     |> JS.push(value: %{id: host.id})
     |> JS.remove_attribute("open", to: "#host-menu-#{host.id}")
-  end
-
-  attr :form, :any, required: true
-  attr :editing, :any, required: true
-  attr :jump_candidates, :list, required: true
-  attr :admin, :boolean, required: true
-  attr :global, :boolean, required: true
-
-  defp host_modal_body(assigns) do
-    ~H"""
-    <div>
-      <.form for={@form} id="host-form" phx-change="validate" phx-submit="save" class="space-y-2">
-        <.input field={@form[:name]} type="text" label="Name" required />
-        <div class="grid grid-cols-3 gap-3">
-          <div class="col-span-2">
-            <.input
-              field={@form[:address]}
-              type="text"
-              label="Address"
-              required
-              readonly={!@global}
-            />
-          </div>
-          <.input field={@form[:port]} type="number" label="Port" required readonly={!@global} />
-        </div>
-        <.input
-          field={@form[:username]}
-          type="text"
-          label="Connection user (ssm logs in as)"
-          required
-          readonly={!@global}
-        />
-        <p :if={!@global} id="host-form-connection-hint" class="-mt-1 text-xs opacity-70">
-          Address, port and login user are set by an account that sees all hosts.
-        </p>
-        <p
-          :if={@form[:username].value not in [nil, "", "root"]}
-          id="host-form-limited-hint"
-          class="-mt-1 text-xs opacity-70"
-        >
-          Not root: ssm will only see and manage the authorized_keys files this user can access.
-        </p>
-        <.input
-          field={@form[:jump_via]}
-          searchable
-          type="select"
-          label="Jump via"
-          prompt="None (direct connection)"
-          options={Enum.map(@jump_candidates, &{&1.name, &1.id})}
-          disabled={!@admin}
-        />
-        <p :if={!@admin} id="host-form-jump-hint" class="-mt-1 text-xs opacity-70">
-          Jump hosts are set by an admin.
-        </p>
-        <.input field={@form[:comment]} type="text" label="Comment" />
-        <.input field={@form[:disabled]} type="checkbox" label="Disabled (blocks all SSH)" />
-
-        <div class="modal-action">
-          <button type="button" class="btn btn-ghost" phx-click="cancel">Cancel</button>
-          <button type="submit" class="btn btn-primary">
-            {if @editing, do: "Save changes", else: "Create host"}
-          </button>
-        </div>
-      </.form>
-    </div>
-    """
   end
 end

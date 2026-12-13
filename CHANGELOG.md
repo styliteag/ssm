@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Diff page (single host): a menu (⋮) next to "Read again" with "Edit host", "Enable host" /
+  "Disable host" and, for admins, "Managed logins", the same actions and checks as in the hosts
+  list, without going back to the list.
 - Diff page (single host): a "Host key" button for admins, red when the host key changed and
   yellow while it is not pinned. Its dialog shows the pin and the key the host presents now, and
   offers the fitting action: pin this host's key (before only "Pin host keys now" for all hosts

@@ -1008,4 +1008,54 @@ defmodule SsmWeb.DiffLiveTest do
       refute has_element?(view, "#host-key-pin")
     end
   end
+
+  describe "host actions in the single-host view" do
+    defp open_host(conn, host) do
+      stub_keyfiles(host.id, [])
+      {:ok, view, _html} = live(conn, ~p"/diff?host_id=#{host.id}")
+      render_async(view)
+      view
+    end
+
+    test "edit saves the host and logs it", %{conn: conn} do
+      host = host_fixture(%{name: "edit-me"})
+      view = open_host(conn, host)
+
+      view |> element("#host-edit-open") |> render_click()
+      assert has_element?(view, "#host-modal #host-form")
+
+      view
+      |> form("#host-form", host: %{comment: "rack 4"})
+      |> render_submit()
+
+      refute has_element?(view, "#host-modal")
+      assert render(view) =~ "Host edit-me updated."
+      assert Ssm.Hosts.get_host(host.id).comment == "rack 4"
+      assert "update" in Enum.map(Ssm.Activity.list(activity_type: "host"), & &1.action)
+    end
+
+    test "disable and enable from the host's page", %{conn: conn} do
+      host = host_fixture(%{name: "toggle-me"})
+      view = open_host(conn, host)
+
+      view |> element("#host-toggle") |> render_click()
+      assert Ssm.Hosts.get_host(host.id).disabled
+      assert has_element?(view, "#host-toggle", "Enable")
+      assert render(view) =~ "Host is disabled"
+
+      view |> element("#host-toggle") |> render_click()
+      render_async(view)
+      refute Ssm.Hosts.get_host(host.id).disabled
+      assert has_element?(view, "#host-toggle", "Disable")
+    end
+
+    test "an admin opens the host's managed logins", %{conn: conn} do
+      host = host_fixture()
+      authorization_fixture(user_fixture(), host, %{login: "deploy"})
+      view = open_host(conn, host)
+
+      view |> element("#managed-logins-open") |> render_click()
+      assert has_element?(view, "#managed-logins-modal #managed-login-deploy")
+    end
+  end
 end
