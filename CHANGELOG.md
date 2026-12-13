@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.19.4] - 2026-12-13
+
 ### Added
 
 - Access page, Principals view: an admin edits it. Pick a target login and a certificate
