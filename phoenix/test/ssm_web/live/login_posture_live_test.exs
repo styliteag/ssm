@@ -109,6 +109,29 @@ defmodule SsmWeb.LoginPostureLiveTest do
     assert has_element?(lv, "#login-security-su_root", "0")
   end
 
+  test "hosts list: an operator checks every enabled listed host; disabled ones are skipped",
+       %{conn: conn, provider: p, host: host, other: other} do
+    off = host_fixture(%{name: "web3", disabled: true})
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/hosts")
+    assert has_element?(lv, "#posture-check-all", "(2)")
+
+    lv |> element("#posture-check-all") |> render_click()
+    render_async(lv)
+
+    assert has_element?(lv, "#posture-badge-#{host.id}", "password login")
+    # web2 answers no report: its read fails and is counted as such
+    assert render(lv) =~ "Read login security of 2 hosts: 1 read, 1 failed."
+    assert Ssm.Posture.stored()[other.id].error
+    refute Map.has_key?(Ssm.Posture.stored(), off.id)
+    refute Enum.any?(MockClient.calls().exec, &(elem(&1, 0) == off.id))
+  end
+
+  test "hosts list: a viewer cannot check all hosts", %{conn: conn, provider: p} do
+    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/hosts")
+    render_hook(lv, "posture_check_all", %{})
+    assert MockClient.calls().exec == []
+  end
+
   test "an operator acknowledges a finding with a comment and withdraws it",
        %{conn: conn, provider: p, host: host} do
     {:ok, _} = Ssm.Posture.check_host(host.id)

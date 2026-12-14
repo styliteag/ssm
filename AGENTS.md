@@ -293,7 +293,8 @@ NOPASSWD, root-shell commands) and `Rating` (levels `critical|warning|info|unkno
 forgets its row, as `Hosts.update_host/2` does on a disable); the `HostChecks.sweep/1` default
 check runs it after each key check that reached the host. UI: diff page section
 `SsmWeb.LoginPosture` (event `posture-check`, not for viewers), hosts list column and filters
-`password_login|sudo_all|su_root`, dashboard tile. Not in `/api/v2`, the checkmk export or the
+`password_login|sudo_all|su_root` and "Check login security" (event `posture_check_all`: every
+enabled listed host in scope, `SSM_SYNC_CONCURRENCY` at a time, not for viewers), dashboard tile. Not in `/api/v2`, the checkmk export or the
 access matrix. Acknowledgements (`Ssm.Posture.Ack`, table `posture_acks`, unique host+login+check
 `ssh|su|sudo`, `ON DELETE CASCADE`): `Posture.ack/6` (scoped, comment required, stores the cell's
 text as `finding`) and `unack/5`, audited `posture_ack|posture_unack`; events

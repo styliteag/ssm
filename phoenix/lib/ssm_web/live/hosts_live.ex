@@ -52,6 +52,7 @@ defmodule SsmWeb.HostsLive do
      |> assign(limit: @page_size, page_size: @page_size, shown: [])
      |> assign(:refilter_queued, false)
      |> assign(refreshing: false, refresh_done: 0, refresh_total: 0, refresh_ids: [])
+     |> assign(posture_checking: false, posture_done: 0, posture_total: 0)
      |> assign(:tested_at, %{})
      |> reload_hosts()}
   end
@@ -315,6 +316,29 @@ defmodule SsmWeb.HostsLive do
     end
   end
 
+  # Login security of every enabled host in this list (`Ssm.Posture`,
+  # read only); viewers are refused by `SsmWeb.ReadOnly`.
+  def handle_event("posture_check_all", _params, %{assigns: %{posture_checking: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("posture_check_all", _params, socket) do
+    in_scope = socket |> scope() |> Hosts.list_hosts() |> MapSet.new(& &1.id)
+
+    case socket.assigns.rows
+         |> Enum.filter(&(MapSet.member?(in_scope, &1.id) and not &1.disabled))
+         |> Enum.map(& &1.id) do
+      [] ->
+        {:noreply, put_flash(socket, :error, "No enabled host to check in this list.")}
+
+      ids ->
+        {:noreply,
+         socket
+         |> assign(posture_checking: true, posture_done: 0)
+         |> assign(:posture_total, length(ids))
+         |> start_posture_checks(ids)}
+    end
+  end
+
   # Pins every enabled host, so only for users who see every host.
   def handle_event("pin_host_keys", _params, %{assigns: %{global: false}} = socket),
     do: {:noreply, put_flash(socket, :error, @outside_scope)}
@@ -339,6 +363,9 @@ defmodule SsmWeb.HostsLive do
      |> update(:conn_results, &Map.put(&1, host_id, result))
      |> queue_refilter()}
   end
+
+  def handle_info(:posture_result, socket),
+    do: {:noreply, update(socket, :posture_done, &(&1 + 1))}
 
   def handle_info(:refilter, socket),
     do: {:noreply, socket |> assign(:refilter_queued, false) |> refilter()}
@@ -373,6 +400,25 @@ defmodule SsmWeb.HostsLive do
      socket
      |> assign(:refreshing, false)
      |> put_flash(:error, ErrorText.crashed("Testing connections", reason))}
+  end
+
+  def handle_async(:posture_check_all, {:ok, {total, failed}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:posture_checking, false)
+     |> reload_hosts()
+     |> put_flash(
+       if(failed == total, do: :error, else: :info),
+       "Read login security of #{total} hosts: #{total - failed} read, #{failed} failed."
+     )}
+  end
+
+  def handle_async(:posture_check_all, {:exit, reason}, socket) do
+    {:noreply,
+     socket
+     |> assign(:posture_checking, false)
+     |> reload_hosts()
+     |> put_flash(:error, ErrorText.crashed("Checking login security", reason))}
   end
 
   def handle_async(:pin_host_keys, {:ok, report}, socket) do
@@ -447,6 +493,30 @@ defmodule SsmWeb.HostsLive do
       |> Stream.run()
 
       :done
+    end)
+  end
+
+  # a read that reached the host stores a report, a failed one only its
+  # error; the counts come back with the result, progress as messages
+  defp start_posture_checks(socket, ids) do
+    parent = self()
+    concurrency = Application.get_env(:ssm, :sync_check, []) |> Keyword.get(:concurrency, 8)
+
+    start_async(socket, :posture_check_all, fn ->
+      ids
+      |> Task.async_stream(
+        fn id ->
+          result = Ssm.Posture.check_host(id)
+          send(parent, :posture_result)
+          match?({:ok, %{error: nil}}, result)
+        end,
+        max_concurrency: concurrency,
+        ordered: false,
+        timeout: :infinity
+      )
+      |> Enum.reduce({0, 0}, fn {:ok, ok?}, {total, failed} ->
+        {total + 1, if(ok?, do: failed, else: failed + 1)}
+      end)
     end)
   end
 
@@ -680,6 +750,23 @@ defmodule SsmWeb.HostsLive do
               Refreshing {@refresh_done}/{@refresh_total}
             <% else %>
               Test connections ({refreshable_count(@rows)})
+            <% end %>
+          </.button>
+          <.button
+            id="posture-check-all"
+            phx-click="posture_check_all"
+            disabled={@posture_checking or refreshable_count(@rows) == 0}
+            data-confirm={"Read the login security of #{refreshable_count(@rows)} hosts? ssm only reads each host (sshd -T, sudo -l, id) — nothing is written."}
+            title="Read password login, su and sudo of every enabled host in this list"
+          >
+            <.icon
+              name={if @posture_checking, do: "hero-arrow-path", else: "hero-shield-check"}
+              class={["size-4", @posture_checking && "motion-safe:animate-spin"]}
+            />
+            <%= if @posture_checking do %>
+              Checking {@posture_done}/{@posture_total}
+            <% else %>
+              Check login security ({refreshable_count(@rows)})
             <% end %>
           </.button>
           <.button

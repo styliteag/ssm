@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Hosts list: "Check login security" reads the login security of every enabled host in the list
+  at once (admins and operators), shows its progress and how many reads failed. Read only, like
+  the per-host button.
+
 ## [4.21.0] - 2026-12-14
 
 ### Added
