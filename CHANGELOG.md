@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.7] - 2026-12-14
+
 ### Fixed
 
 - Login security: root (and any other uid-0 account) is no longer reported for sudo or doas; its sudo cell shows "–" like su, it is root already. Hosts flagged "sudo ALL" only because of root lose that flag.
