@@ -47,8 +47,7 @@ defmodule SsmWeb.PrincipalPicker do
       <input type="hidden" name={@name} value="" />
       <p :if={@principals == []} class="text-sm opacity-70">
         The catalog is empty: add principals on the
-        <.link navigate={~p"/cert-authorities"} class="link">Certificate authorities</.link>
-        page.
+        <.link navigate={~p"/cert-authorities"} class="link">Certificate authorities</.link> page.
       </p>
       <div class="grid gap-x-4 sm:grid-cols-2">
         <label :for={principal <- @principals} class="label cursor-pointer justify-start gap-2">

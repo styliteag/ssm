@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Dependencies with advisories updated: Phoenix 1.8.19 (CVE-2026-121807: excessive memory use
+  when decoding socket messages), Mint 1.12.1 (CVE-2026-144982, CVE-2026-140329,
+  CVE-2026-134902), HPAX 1.1.1 (CVE-2026-129527, CVE-2026-139970, CVE-2026-144493), Decimal
+  3.2.1 (CVE-2026-137152: CPU exhaustion parsing long fractions), DBConnection 2.10.3
+  (CVE-2026-133555: code execution via the :log option of forged stream structs) and Phoenix
+  LiveView 1.2.17 (CVE-2026-144442: cross-site scripting via dynamic_tag/1 tag names).
+
 ## [4.22.8] - 2026-12-14
 
 ### Added
