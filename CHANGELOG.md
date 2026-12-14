@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.9] - 2026-12-15
+
 ### Security
 
 - Dependencies with advisories updated: Phoenix 1.8.19 (CVE-2026-121807: excessive memory use
