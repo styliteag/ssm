@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.3] - 2026-12-14
+
 ### Added
 
 - A host's page says before a Sync how many key lines it adds and removes, marks each such line,
