@@ -1,6 +1,6 @@
 defmodule SsmWeb.ManagedLoginsComponents do
   @moduledoc """
-  The hosts page's "Managed logins" dialog (admin only, `SsmWeb.HostsLive`):
+  The hosts page's "Managed logins" dialog (admin only, `SsmWeb.DiffLive`):
   the logins ssm keeps writing on a host (`managed_logins`) with their
   number of access entries, and "Forget" for one without access entries.
   Whether the host still has a file for it is asked when forgetting

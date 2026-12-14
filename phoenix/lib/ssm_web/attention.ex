@@ -25,17 +25,17 @@ defmodule SsmWeb.Attention do
 
     [
       {"host-key", count.(&match?({:host_key_changed, _}, statuses[&1.id])), "Host key changed",
-       "check the host before trusting the new key", "/diff?filter=other", :error},
+       "check the host before trusting the new key", "/hosts?filter=changed", :error},
       {"auth", count.(&match?({:auth_failed, _}, statuses[&1.id])), "Key not accepted",
-       "the host refuses ssm's key", "/diff?filter=auth", :error},
+       "the host refuses ssm's key", "/hosts?result=auth", :error},
       {"pending", count.(&Map.has_key?(pending, &1.id)), "Pending sync",
        "keys that lost access stay until the next sync", "/hosts?filter=pending", :warning},
       {"drift", count.(&match?({:drift, _, _}, statuses[&1.id])), "Needs sync",
-       "the host differs from the database", "/diff?filter=needs_sync", :warning},
+       "the host differs from the database", "/hosts?result=needs_sync", :warning},
       {"unreachable", count.(&match?({:unreachable, _}, statuses[&1.id])), "Unreachable",
-       "at the last check", "/diff?filter=unreachable", :warning},
+       "at the last check", "/hosts?filter=down", :warning},
       {"unpinned", count.(&(PinState.of(&1) == :unpinned)), "No pinned host key",
-       "ssm refuses to connect until the key is pinned", "/hosts", :warning}
+       "ssm refuses to connect until the key is pinned", "/hosts?filter=unpinned", :warning}
     ]
     |> Enum.filter(fn {_id, n, _title, _hint, _path, _tone} -> n > 0 end)
     |> Enum.map(fn {id, n, title, hint, path, tone} ->

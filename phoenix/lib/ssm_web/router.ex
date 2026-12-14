@@ -166,13 +166,13 @@ defmodule SsmWeb.Router do
     live_session :authenticated,
       on_mount: [SsmWeb.TimeZoneHook, {SsmWeb.UserAuth, :live_user_required}] do
       live "/dashboard", DashboardLive
-      live "/hosts", HostsLive
+      live "/hosts", DiffLive, :hosts
       live "/users", UsersLive
       live "/users/:id", UserLive
       live "/keys", KeysLive
       live "/access", AuthorizationsLive
       live "/grants", GrantsLive
-      live "/diff", DiffLive
+      live "/diff", DiffLive, :diff
       live "/activities", ActivitiesLive
       live "/settings/api-tokens", ApiTokensLive
       live "/cert-authorities", CertAuthoritiesLive

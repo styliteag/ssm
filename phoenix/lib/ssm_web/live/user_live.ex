@@ -234,7 +234,7 @@ defmodule SsmWeb.UserLive do
             disabled
           </span>
           <:subtitle>
-            {@user.comment || "An SSH user: a person or service whose keys ssm writes to hosts."}
+            {@user.comment || "Public keys, host access and grants for this SSH user."}
           </:subtitle>
           <:actions>
             <button
@@ -253,7 +253,7 @@ defmodule SsmWeb.UserLive do
               {if @user.enabled, do: "Disable", else: "Enable"}
             </button>
             <.link id="user-keys-link" navigate={keys_path(@user.id)} class="btn btn-ghost btn-sm">
-              <.icon name="hero-key" class="size-4" /> On the Keys page
+              <.icon name="hero-key" class="size-4" /> SSH keys
             </.link>
             <.link id="user-grants-link" navigate={grants_path(@user.id)} class="btn btn-ghost btn-sm">
               <.icon name="hero-squares-2x2" class="size-4" /> Grants

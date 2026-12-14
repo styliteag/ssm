@@ -16,14 +16,27 @@ defmodule SsmWeb.KeysLiveTest do
   test "an empty key list offers to add a key; a filtered one offers to clear the filter",
        %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/keys")
-    assert has_element?(view, "#keys-empty button", "Add key")
+    assert has_element?(view, "#keys-empty a[href='/users']")
+    refute has_element?(view, "#new-key")
 
     user = user_fixture(%{username: "alice"})
+    {:ok, view, _} = live(conn, ~p"/keys")
+    assert has_element?(view, "#keys-empty button", "Add key")
     key_fixture(user, %{name: "laptop"})
 
     {:ok, view, _html} = live(conn, ~p"/keys?q=nomatch")
     assert has_element?(view, "#keys-empty a", "Clear filters")
     refute has_element?(view, "#keys-empty button", "Add key")
+  end
+
+  test "clearing an empty type filter restores the list", %{conn: conn} do
+    key = key_fixture(user_fixture())
+    {:ok, view, _} = live(conn, ~p"/keys")
+    view |> element("#pill-rsa") |> render_click()
+    assert_patch(view, ~p"/keys?type=rsa")
+    view |> element("#keys-empty a", "Clear filters") |> render_click()
+    assert has_element?(view, "#keys-#{key.id}")
+    assert has_element?(view, "#pill-all[aria-pressed=true]")
   end
 
   test "a long key list shows 100 rows and a Show more button", %{conn: conn} do

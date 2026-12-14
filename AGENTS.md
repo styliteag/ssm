@@ -27,7 +27,7 @@ recreated.
 |------|------------------|
 | `phoenix/lib/ssm/` | Domain contexts: `hosts.ex`, `users.ex` (+ `user_key`, `key_parser`, `bulk_ops`), `authorizations.ex`, `grants.ex` (+ `expansion`, `drift_check`), `diffs.ex` (+ `status_cache`, and the persisted periodic check: `host_checks`, `sync_check`, `sync_scheduler`), `activity.ex`, `auth/` (htpasswd, JWT token), `release.ex` (prod migrate) |
 | `phoenix/lib/ssm/ssh/` | `client.ex` (behaviour), `erlang_client.ex` (prod), `mock_client.ex` (tests), `safety.ex` (readonly markers), `script_runner.ex`, `cache.ex` |
-| `phoenix/lib/ssm_web/live/` | One LiveView per page: dashboard, hosts, users, keys, authorizations, grants, diff, activities, login |
+| `phoenix/lib/ssm_web/live/` | LiveViews for dashboard, hosts and sync (shared `DiffLive`), users, keys, authorizations, grants, activities, login |
 | `phoenix/lib/ssm_web/api/` | `/api/v2` plumbing: `auth_plug.ex` (bearer JWT), `envelope.ex`, `errors.ex` (stable error codes), `params.ex` |
 | `phoenix/lib/ssm_web/controllers/api/` | One controller per API domain: auth, hosts, users, keys, authorizations, diffs, activity_log, info |
 | `phoenix/priv/repo/migrations/` | Ecto migrations. `20260101000000_baseline_schema.exs` **adopts** Diesel-/Alembic-era DBs in place (fills gaps, stamps) — read it before touching the schema. |
@@ -201,7 +201,7 @@ running(run) → idle. `SyncRunner.run/3` claims only idle hosts (a running one 
 under the host's `WriteLock` in a task under `Ssm.Diffs.TaskSupervisor` (not linked to the
 LiveView — closing the page mid-sync still finishes and audits), frees each host when its audit
 is written and the rest when the run ends or crashes; the caller only waits for the reply. Option `:progress` (a pid) gets
-`{SyncRunner, :progress, {:claimed, n} | {:started, host} | {:done, host, ok?}}`; the diff page's "Sync all"
+`{SyncRunner, :progress, {:claimed, n} | {:started, host} | {:done, host, ok?}}`; the Hosts page's "Sync all"
 shows it as a bar (`SsmWeb.SyncProgress`, state only in the starting page).
 `DiffLive` keeps `syncing` as a page flag and refuses a second start server-side. The `/api/v2`
 sync (`POST /diffs/{host_id}/sync`, `DiffController`) goes through `SyncRunner.run/3` too, actor =
@@ -293,8 +293,9 @@ NOPASSWD, root-shell commands) and `Rating` (levels `critical|warning|info|unkno
 forgets its row, as `Hosts.update_host/2` does on a disable); the `HostChecks.sweep/1` default
 check runs it after each key check that reached the host. UI: diff page section
 `SsmWeb.LoginPosture` (event `posture-check`, not for viewers), hosts list column and filters
-`password_login|sudo_all|su_root` and "Check login security" (event `posture_check_all`: every
-enabled listed host in scope, `SSM_SYNC_CONCURRENCY` at a time, not for viewers), dashboard tile. Not in `/api/v2`, the checkmk export or the
+`password_login|sudo_all|su_root`, dashboard tile. "Check login security" for many hosts
+(`SsmWeb.PostureCheckAll`, event `posture_check_all`, not for viewers; `SSM_SYNC_CONCURRENCY` at a
+time) under Hosts → Tools for enabled hosts in the filtered list or all enabled hosts in scope. Not in `/api/v2`, the checkmk export or the
 access matrix. Acknowledgements (`Ssm.Posture.Ack`, table `posture_acks`, unique host+login+check
 `ssh|su|sudo`, `ON DELETE CASCADE`): `Posture.ack/6` (scoped, comment required, stores the cell's
 text as `finding`) and `unack/5`, audited `posture_ack|posture_unack`; events
@@ -376,7 +377,7 @@ keys and enable/disable there, only for a `Users.writable?/2` user, never a CA; 
 remembers each page's query in `sessionStorage` and restores it when the page opens without one.
 Every `data-confirm` opens the styled `<dialog id="confirm-dialog">` of the root layout (`assets/js/app.js`
 intercepts the click in the capture phase, before `phoenix_html`'s `window.confirm`);
-`data-confirm-type="<text>"` makes the user type that text first (diff page "Sync all"),
+`data-confirm-type="<text>"` makes the user type that text first (Hosts page "Sync all"),
 `data-confirm-label` names the button. `<.modal>` is a `role="dialog"` with a focus wrap and does
 not close on a backdrop click. A select of SSH users, hosts or grant targets is
 `<.input type="select" searchable id=…>`: options sorted by label (also inside option groups;
@@ -388,7 +389,7 @@ in charge).
 every connect verifies `host.key_fingerprint`; unpinned hosts are refused.
 `Ssm.Hosts.HostKeys` (`pin/2`, `accept/3`, `pin_all/1`) is the only place that stores
 keys (`offered/2` only reads); `probe_host_key/2` on the SSH client is the only trust-on-first-use path.
-UI: "Pin host keys now" (hosts page, all hosts) and the diff page's per-host "Host key" dialog
+UI: "Pin host keys" (Hosts → Tools, all enabled hosts) and the diff page's per-host "Host key" dialog
 (`SsmWeb.HostKeyDialog`, admin only, events `host-key-open|pin|accept|close`: pin, or accept a
 changed key after typing the end of the new fingerprint). While a host is unpinned or ssm could not
 get in yet (unchecked, auth failed, host key changed — not plain unreachable) its diff page shows the
@@ -397,8 +398,8 @@ last read error moves into it); "Create host" opens that page.
 A host is changed in **one place**: its page's "Host settings" menu (`DiffLive.host_menu/1`; form and
 texts in `SsmWeb.HostForm`; events `host-edit-open|validate|save|cancel`, `host-key-open`,
 `host-toggle`, `managed-logins-open`, `host-delete` → back to `/hosts`), re-reading the host through
-the scope. The hosts list only creates ("New host"), opens and tests hosts — do not add edit actions
-there again (user decision 2026-12-13).
+the scope. The unified Hosts list (`SsmWeb.HostList` on `/hosts` and legacy `/diff`) supports
+"New host", opening hosts, connection tests, checks and sync. Keep host edits on the detail page (user decision 2026-12-13).
 
 **State machines**: a host's status is one tagged value from `Ssm.HostStatus`
 (`lib/ssm/host_status.ex`, pure): `:disabled | :unchecked | :synced | {:drift, missing, extra} |
@@ -406,7 +407,7 @@ there again (user decision 2026-12-13).
 `derive(host, cache_entry, stored_check)` picks disabled, then this node's
 `Ssm.Diffs.StatusCache` entry, then the stored `HostCheck`, else unchecked; `from_connection/1`
 maps a connection test (`:reachable` = connected, keys not compared). Errors are tagged only
-through `Ssm.Ssh.ErrorCode` codes. HostsLive and DiffLive render this value (DiffLive adds a
+through `Ssm.Ssh.ErrorCode` codes. HostList and DiffLive render this value (DiffLive adds a
 transient `:loading`); do not add another status shape in a LiveView. Status is dropped at the
 context level: `Hosts.delete_host/1` (every delete path, jump cascade included) evicts cache
 entries, `Hosts.update_host/2` calls `HostChecks.forget/1` (row + cache) when `disabled` changes.

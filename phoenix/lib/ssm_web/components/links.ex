@@ -40,7 +40,12 @@ defmodule SsmWeb.Links do
   @doc "A host name linking to its diff."
   def host_link(assigns) do
     ~H"""
-    <.link navigate={host_path(@id)} class={["link link-hover", @class]} title="Open the diff" {@rest}>
+    <.link
+      navigate={host_path(@id)}
+      class={["link link-hover", @class]}
+      title="Open host details and compare keys"
+      {@rest}
+    >
       {@name}
     </.link>
     """

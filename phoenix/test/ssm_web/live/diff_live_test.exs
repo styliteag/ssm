@@ -641,6 +641,21 @@ defmodule SsmWeb.DiffLiveTest do
   end
 
   describe "list view" do
+    test "Hosts keeps key differences across connection tests and refreshes the comparison", %{
+      conn: conn
+    } do
+      host = synced_setup()
+      Ssm.Diffs.StatusCache.put(host.id, {:needs_sync, 2, 1})
+      {:ok, view, _} = live(conn, ~p"/hosts")
+      view |> element("#test-host-#{host.id}") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#sync-row-#{host.id}[data-confirm*='adds 2']")
+      view |> element("#recheck-row-#{host.id}") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#diff-row-#{host.id}", "in sync")
+      assert has_element?(view, "#sync-all[disabled]")
+    end
+
     test "shows status and difference counts, searchable", %{conn: conn} do
       drifted = host_fixture(%{name: "drifted", address: "10.0.0.7"})
       clean = host_fixture(%{name: "clean", address: "10.0.0.8"})

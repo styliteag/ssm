@@ -3,7 +3,7 @@ defmodule SsmWeb.HostForm do
   Host edits. A host is changed in one place, its page (`SsmWeb.DiffLive`,
   the "Host settings" menu): the edit form, enable / disable, the "Managed
   logins" dialog's data and the delete confirm. The hosts page
-  (`SsmWeb.HostsLive`) uses the form only to create a host. Every write goes
+  (`SsmWeb.HostList`) uses the form only to create a host. Every write goes
   through the scope (`Hosts.update_host/3`) and logs one
   `Ssm.Activity.Entries` entry; the callers re-read the host through the
   scope before calling.

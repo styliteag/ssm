@@ -19,6 +19,25 @@ defmodule SsmWeb.HostsLiveTest do
     assert {:error, {:redirect, %{to: "/sign-in"}}} = live(conn, ~p"/hosts")
   end
 
+  test "one Hosts page includes comparison and sync on both list URLs", %{conn: conn} do
+    host = host_fixture(%{name: "drifted"})
+    other = host_fixture(%{name: "clean"})
+    Ssm.Diffs.StatusCache.put(host.id, {:needs_sync, 1, 2})
+    Ssm.Diffs.StatusCache.put(other.id, :synced)
+
+    for path <- [~p"/hosts?result=needs_sync", ~p"/diff?filter=needs_sync"] do
+      {:ok, view, _} = live(conn, path)
+      assert has_element?(view, "#sidebar-nav a[aria-current=page][href='/hosts']")
+      refute has_element?(view, "#sidebar-nav a[href='/diff']")
+      assert has_element?(view, "#hosts-#{host.id} #diff-row-#{host.id}", "needs sync")
+      refute has_element?(view, "#hosts-#{other.id}")
+      assert has_element?(view, "#test-host-#{host.id}")
+      assert has_element?(view, "#recheck-row-#{host.id}")
+      assert has_element?(view, "#sync-row-#{host.id}[data-confirm]")
+      assert has_element?(view, "#sync-all[data-confirm-type='sync 1']")
+    end
+  end
+
   test "a long host list shows 100 rows and a Show more button", %{conn: conn} do
     for n <- 1..120, do: host_fixture(%{name: "bulk#{String.pad_leading("#{n}", 3, "0")}"})
 
@@ -245,9 +264,8 @@ defmodule SsmWeb.HostsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/hosts")
 
       view |> element("#filter-disabled") |> render_click()
-      view |> element("#test-host-#{host.id}") |> render_click()
-
-      assert render(view) =~ "is disabled"
+      assert has_element?(view, "#test-host-#{host.id}[disabled]")
+      assert render_click(view, "test_connection", %{"id" => to_string(host.id)}) =~ "is disabled"
       assert MockClient.calls().connect == []
     end
   end

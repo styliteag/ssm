@@ -67,7 +67,7 @@ defmodule SsmWeb.CoreComponents do
       {@rest}
     >
       <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
+        "alert w-96 max-w-[calc(100vw-2rem)] text-wrap [overflow-wrap:anywhere]",
         @kind == :info && "alert-info",
         @kind == :warning && "alert-warning",
         @kind == :error && "alert-error"
@@ -272,6 +272,7 @@ defmodule SsmWeb.CoreComponents do
         data-combobox-input
         phx-update="ignore"
         autocomplete="off"
+        aria-invalid={@errors != [] && "true"}
         aria-autocomplete="list"
         aria-expanded="false"
         aria-controls={"#{@id}-list"}
@@ -347,6 +348,7 @@ defmodule SsmWeb.CoreComponents do
         <select
           id={@id}
           name={@name}
+          aria-invalid={@errors != [] && "true"}
           class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
           multiple={@multiple}
           {@rest}
@@ -368,6 +370,7 @@ defmodule SsmWeb.CoreComponents do
         <textarea
           id={@id}
           name={@name}
+          aria-invalid={@errors != [] && "true"}
           class={[
             @class || "w-full textarea",
             @errors != [] && (@error_class || "textarea-error")
@@ -391,6 +394,7 @@ defmodule SsmWeb.CoreComponents do
           name={@name}
           id={@id}
           value={Phoenix.HTML.Form.normalize_value(@type, @value)}
+          aria-invalid={@errors != [] && "true"}
           class={[
             @class || "w-full input",
             @errors != [] && (@error_class || "input-error")
@@ -429,6 +433,7 @@ defmodule SsmWeb.CoreComponents do
         class={["btn btn-sm join-item", @view == "list" && "btn-primary"]}
         phx-click="view-mode"
         phx-value-view="list"
+        aria-pressed={to_string(@view == "list")}
       >
         <.icon name="hero-bars-3" class="size-4" /> List
       </button>
@@ -438,6 +443,7 @@ defmodule SsmWeb.CoreComponents do
         class={["btn btn-sm join-item", @view == "cards" && "btn-primary"]}
         phx-click="view-mode"
         phx-value-view="cards"
+        aria-pressed={to_string(@view == "cards")}
       >
         <.icon name="hero-squares-2x2" class="size-4" /> Cards
       </button>
@@ -464,7 +470,7 @@ defmodule SsmWeb.CoreComponents do
   # Helper used by inputs to generate form errors
   defp error(assigns) do
     ~H"""
-    <p class="mt-1.5 flex gap-2 items-center text-sm text-error">
+    <p role="alert" class="mt-1.5 flex gap-2 items-start text-sm text-error">
       <.icon name="hero-exclamation-circle" class="size-5" />
       {render_slot(@inner_block)}
     </p>
@@ -480,19 +486,16 @@ defmodule SsmWeb.CoreComponents do
 
   def header(assigns) do
     ~H"""
-    <header class={[
-      @actions != [] && "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6",
-      "pb-4"
-    ]}>
+    <header class="page-heading">
       <div class="min-w-0">
-        <h1 class="text-lg font-semibold leading-8">
+        <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">
           {render_slot(@inner_block)}
         </h1>
-        <p :if={@subtitle != []} class="text-sm text-base-content/70">
+        <p :if={@subtitle != []} class="mt-1 max-w-prose text-sm text-base-content/70">
           {render_slot(@subtitle)}
         </p>
       </div>
-      <div class="flex flex-wrap items-center gap-2 sm:flex-none sm:justify-end">
+      <div :if={@actions != []} class="page-actions">
         {render_slot(@actions)}
       </div>
     </header>
@@ -510,9 +513,10 @@ defmodule SsmWeb.CoreComponents do
 
   def empty_state(assigns) do
     ~H"""
-    <div id={@id} class="rounded-box border border-dashed border-base-300 p-6 text-center text-sm">
+    <div id={@id} class="empty-state">
+      <.icon name="hero-inbox" class="mb-3 size-8 text-primary" />
       <p class="opacity-70">{render_slot(@inner_block)}</p>
-      <div :if={@action != []} class="mt-3 flex justify-center gap-2">
+      <div :if={@action != []} class="mt-3 flex flex-wrap justify-center gap-2">
         {render_slot(@action)}
       </div>
     </div>
@@ -521,7 +525,7 @@ defmodule SsmWeb.CoreComponents do
 
   @doc """
   Renders a modal dialog. Render it conditionally (`:if={@form}`); it is
-  always open while mounted. `on_cancel` fires on backdrop click, Esc, and
+  always open while mounted. `on_cancel` fires on Esc and
   the ✕ button.
 
   ## Examples
@@ -550,7 +554,7 @@ defmodule SsmWeb.CoreComponents do
         aria-labelledby={@title != [] && "#{@id}-title"}
         phx-mounted={JS.focus_first(to: "##{@id}-box")}
       >
-        <h3 :if={@title != []} id={"#{@id}-title"} class="mb-4 text-lg font-semibold">
+        <h3 :if={@title != []} id={"#{@id}-title"} class="mb-4 pr-8 text-lg font-semibold">
           {render_slot(@title)}
         </h3>
         {render_slot(@inner_block)}
@@ -609,7 +613,7 @@ defmodule SsmWeb.CoreComponents do
       end
 
     ~H"""
-    <table class="table table-zebra">
+    <table class="table table-zebra responsive-table">
       <thead>
         <tr>
           <th :for={col <- @col} aria-sort={col[:sort] && aria_sort(@sort, col[:sort])}>
@@ -634,6 +638,7 @@ defmodule SsmWeb.CoreComponents do
         <tr :for={row <- @rows} id={@row_id && @row_id.(row)}>
           <td
             :for={col <- @col}
+            data-label={col[:label]}
             phx-click={@row_click && @row_click.(row)}
             class={@row_click && "hover:cursor-pointer"}
           >

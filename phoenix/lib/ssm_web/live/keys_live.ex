@@ -61,6 +61,7 @@ defmodule SsmWeb.KeysLive do
 
     {:noreply,
      socket
+     |> assign(:type_filter, if(params["type"] in @type_filters, do: params["type"], else: "all"))
      |> assign(:filter_user_id, filter_user_id)
      |> assign(:limit, @page_size)
      |> assign(:search, params["q"] || "")
@@ -112,13 +113,18 @@ defmodule SsmWeb.KeysLive do
     }
   end
 
-  # owner filter and search live in the URL (?user_id=…&q=…)
+  # All filters live in the URL so a single patch can clear them together.
   defp patch_keys(socket, changes) do
     params =
-      %{"user_id" => socket.assigns.filter_user_id, "q" => socket.assigns.search}
+      %{
+        "user_id" => socket.assigns.filter_user_id,
+        "q" => socket.assigns.search,
+        "type" => socket.assigns.type_filter
+      }
       |> Map.merge(changes)
       |> Map.new(fn {k, v} -> {k, v && to_string(v)} end)
-      |> query_params(~w(user_id q))
+      |> query_params(~w(user_id q type))
+      |> Map.reject(fn {k, v} -> k == "type" and v == "all" end)
 
     push_patch(socket, to: ~p"/keys?#{params}")
   end
@@ -145,10 +151,10 @@ defmodule SsmWeb.KeysLive do
   end
 
   def handle_event("type-filter", %{"type" => type}, socket) when type in @type_filters do
-    {:noreply, socket |> assign(:type_filter, type) |> refilter()}
+    {:noreply, patch_keys(socket, %{"type" => type})}
   end
 
-  def handle_event("more", _params, socket),
+  def handle_event("load_more", _params, socket),
     do: {:noreply, socket |> assign(:limit, socket.assigns.limit + @page_size) |> refilter()}
 
   def handle_event("new", _params, socket) do
@@ -558,23 +564,27 @@ defmodule SsmWeb.KeysLive do
       <.header>
         SSH keys
         <:subtitle>
-          {@stats.total} stored public keys, each owned by an SSH user. A person's keys are
-          easiest to add on their SSH user page.
+          Manage public keys for people and services. Each key belongs to one SSH user.
         </:subtitle>
-        <:actions>
+        <:actions :if={@users != []}>
           <.button id="import-keys" phx-click="import-open">
             <.icon name="hero-arrow-up-tray" class="size-4" /> Import keys
           </.button>
-          <.button id="new-key" variant="primary" phx-click="new">
+          <.button
+            :if={@stats.total > 0 or @filter_user_id != nil or @search != "" or @type_filter != "all"}
+            id="new-key"
+            variant="primary"
+            phx-click="new"
+          >
             <.icon name="hero-plus" class="size-4" /> Add key
           </.button>
         </:actions>
       </.header>
 
-      <.stats_bar stats={@stats} />
+      <.stats_bar :if={@stats.total > 0} stats={@stats} />
 
-      <div class="flex flex-wrap items-end gap-4">
-        <form id="keys-filter" phx-change="filter" class="w-52">
+      <div :if={@users != []} class="flex flex-wrap items-end gap-4">
+        <form id="keys-filter" phx-change="filter" class="w-full sm:w-52">
           <.input
             type="select"
             id="keys-filter-user"
@@ -598,7 +608,7 @@ defmodule SsmWeb.KeysLive do
         </form>
       </div>
 
-      <div id="type-pills" class="flex flex-wrap gap-2">
+      <div :if={@stats.total > 0} id="type-pills" class="flex flex-wrap gap-2">
         <button
           :for={{category, label} <- pills(@type_counts, @type_filter)}
           id={"pill-#{category}"}
@@ -607,6 +617,7 @@ defmodule SsmWeb.KeysLive do
             "btn btn-xs rounded-full",
             if(@type_filter == category, do: "btn-primary", else: "btn-ghost")
           ]}
+          aria-pressed={to_string(@type_filter == category)}
           phx-click="type-filter"
           phx-value-type={category}
         >
@@ -614,23 +625,26 @@ defmodule SsmWeb.KeysLive do
         </button>
       </div>
 
-      <.view_toggle id="keys-view" view={@view} />
+      <.view_toggle :if={@key_count > 0} id="keys-view" view={@view} />
 
       <.empty_state :if={@key_count == 0} id="keys-empty">
-        <%= if @filter_user_id || @search != "" do %>
-          No keys match the current filters.
-        <% else %>
-          No SSH keys yet.
+        <%= cond do %>
+          <% @filter_user_id || @search != "" || @type_filter != "all" -> %>
+            No keys match the current filters.
+          <% @users == [] && @current_user.role != "viewer" -> %>
+            Create an SSH user before adding their first public key.
+          <% true -> %>
+            No SSH keys yet.
         <% end %>
         <:action>
-          <.button :if={@filter_user_id || @search != ""} patch={~p"/keys"}>Clear filters</.button>
-          <.button
-            :if={!(@filter_user_id || @search != "")}
-            variant="primary"
-            phx-click="new"
-          >
-            Add key
-          </.button>
+          <%= cond do %>
+            <% @filter_user_id || @search != "" || @type_filter != "all" -> %>
+              <.button patch={~p"/keys"}>Clear filters</.button>
+            <% @users == [] -> %>
+              <.button navigate={~p"/users"} variant="primary">View SSH users</.button>
+            <% true -> %>
+              <.button id="new-key" variant="primary" phx-click="new">Add key</.button>
+          <% end %>
         </:action>
       </.empty_state>
 
@@ -674,7 +688,7 @@ defmodule SsmWeb.KeysLive do
 
       <div :if={@key_count > @page_size} class="flex items-center gap-3 text-sm">
         <span id="keys-position" class="opacity-70">{@shown_count} of {@key_count}</span>
-        <.button :if={@shown_count < @key_count} id="keys-more" phx-click="more">
+        <.button :if={@shown_count < @key_count} id="keys-more" phx-click="load_more">
           Show {min(@page_size, @key_count - @shown_count)} more
         </.button>
       </div>

@@ -237,11 +237,15 @@ defmodule SsmWeb.GrantsLive do
       <.header>
         {@heading}
         <:subtitle>
-          SSH access per customer or host group. Every host of the target gets an
-          access entry (see Access); removed access leaves a host at the next sync.
+          A grant gives an SSH user access to every host in a customer or group. Sync hosts to apply changes.
         </:subtitle>
         <:actions>
-          <.button :if={@writer} id="new-grant" variant="primary" phx-click="new">
+          <.button
+            :if={@writer && (@targets.customers != [] || @targets.groups != [])}
+            id="new-grant"
+            variant="primary"
+            phx-click="new"
+          >
             <.icon name="hero-plus" class="size-4" /> New grant
           </.button>
         </:actions>
@@ -281,9 +285,27 @@ defmodule SsmWeb.GrantsLive do
       <.list_search id="grants-search" q={@q} placeholder="Search user, target, login, comment" />
 
       <.empty_state :if={@grants == []} id="no-grants">
-        No grants here.
-        <:action :if={@writer}>
-          <.button variant="primary" phx-click="new">New grant</.button>
+        <%= cond do %>
+          <% @q || @filters.user_id || @filters.customer_id || @filters.group_id -> %>
+            No grants match these filters.
+          <% @targets.customers == [] && @targets.groups == [] -> %>
+            No customers or host groups are available. For individual hosts, use Access.
+          <% @users == [] -> %>
+            A grant needs an SSH user.
+          <% true -> %>
+            No grants yet.
+        <% end %>
+        <:action>
+          <%= cond do %>
+            <% @q || @filters.user_id || @filters.customer_id || @filters.group_id -> %>
+              <.button patch={~p"/grants"}>Clear filters</.button>
+            <% @targets.customers == [] && @targets.groups == [] -> %>
+              <.button navigate={~p"/access"}>View access</.button>
+            <% @users == [] -> %>
+              <.button navigate={~p"/users"}>View SSH users</.button>
+            <% true -> %>
+              <.button :if={@writer} variant="primary" phx-click="new">New grant</.button>
+          <% end %>
         </:action>
       </.empty_state>
 

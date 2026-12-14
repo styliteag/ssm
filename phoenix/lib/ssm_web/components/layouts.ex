@@ -50,64 +50,46 @@ defmodule SsmWeb.Layouts do
     ~H"""
     <%!-- HEEx does not interpolate inside <style>; the CSS comes from module constants --%>
     {read_only_style(@read_only)}
-    <div class="flex min-h-screen" data-read-only={@read_only}>
+    <div
+      class={["app-shell flex min-h-screen", !@current_user && "signed-out"]}
+      data-read-only={@read_only}
+    >
       <aside
         :if={@current_user}
-        class="hidden w-56 flex-none flex-col border-r border-base-300 bg-base-200 sm:flex"
+        class="app-sidebar sticky top-0 hidden h-dvh w-56 flex-none flex-col overflow-y-auto lg:flex"
       >
-        <a href="/" class="flex items-center gap-2 px-4 py-4">
-          <.icon name="hero-key" class="size-5 text-primary" />
-          <span class="font-semibold">SSM</span>
-          <span class="text-xs opacity-60">v{Application.spec(:ssm, :vsn)}</span>
-        </a>
-
-        <ul class="menu w-full flex-1 gap-1 px-2" id="sidebar-nav">
-          <li :for={{label, path, icon, key} <- nav_items(@current_user)}>
-            <.link
-              navigate={path}
-              class={["flex items-center gap-2", @active == key && "menu-active"]}
-              aria-current={@active == key && "page"}
-            >
-              <.icon name={icon} class="size-4" />
-              {label}
-            </.link>
-          </li>
-        </ul>
+        <.link navigate={~p"/dashboard"} class="brand">
+          <span class="brand-symbol"><.icon name="hero-command-line" class="size-6" /></span> SSM
+        </.link>
+        <nav aria-label="Main" class="flex-1 px-3">
+          <.navigation id="sidebar-nav" user={@current_user} active={@active} />
+        </nav>
+        <span class="px-6 py-5 font-mono text-xs opacity-70">SSM v{Application.spec(:ssm, :vsn)}</span>
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col">
-        <header class="navbar border-b border-base-300 bg-base-100 px-4 sm:px-6">
-          <div class="flex flex-1 items-center gap-2">
+        <header class="app-bar flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
+          <div class="flex shrink-0 items-center gap-2">
             <details
               :if={@current_user}
               id="mobile-nav-menu"
               data-popover
-              class="relative sm:hidden"
+              class="relative lg:hidden"
               phx-mounted={JS.ignore_attributes(["open"])}
             >
               <summary class="btn btn-ghost btn-sm list-none" aria-label="Navigation">
                 <.icon name="hero-bars-3" class="size-5" />
               </summary>
-              <ul class="menu absolute left-0 z-30 mt-2 w-52 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
-                <li :for={{label, path, icon, key} <- nav_items(@current_user)}>
-                  <.link
-                    navigate={path}
-                    class={["flex items-center gap-2", @active == key && "menu-active"]}
-                    aria-current={@active == key && "page"}
-                  >
-                    <.icon name={icon} class="size-4" />
-                    {label}
-                  </.link>
-                </li>
-              </ul>
+              <nav class="mobile-panel" aria-label="Main">
+                <.navigation id="mobile-nav" user={@current_user} active={@active} />
+              </nav>
             </details>
-            <a :if={!@current_user} href="/" class="flex w-fit items-center gap-2">
-              <.icon name="hero-key" class="size-5 text-primary" />
-              <span class="font-semibold">SSM</span>
-            </a>
+            <span :if={@current_user} class="hidden items-center gap-2 text-sm font-medium lg:flex">
+              <.icon name="hero-command-line" class="size-5 text-primary" /> Secure SSH Manager
+            </span>
           </div>
-          <div class="flex-none">
-            <ul class="flex items-center gap-3 px-1">
+          <div class="min-w-0">
+            <ul class="flex items-center gap-1 sm:gap-3">
               <li :if={@current_user && @pending_sync > 0}>
                 <.link
                   id="pending-sync"
@@ -123,35 +105,64 @@ defmodule SsmWeb.Layouts do
                 </.link>
               </li>
               <li><.theme_switcher /></li>
-              <li :if={@current_user} id="current-user" class="text-sm opacity-75">
+              <li :if={@current_user} id="current-user" class="min-w-0 text-sm">
                 <span class="sr-only">Signed in as</span>
-                <span class="max-w-40 truncate align-bottom inline-block sm:max-w-72">
+                <span
+                  class="block truncate sm:inline-block sm:max-w-56 sm:align-bottom"
+                  title={@identity.who}
+                >
                   {@identity.who}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span id="current-role" class="font-medium">{@current_user.role}</span>
-                <span :if={@identity.scope} class="hidden opacity-75 lg:inline">
+                <span class="hidden sm:inline" aria-hidden="true">·</span>
+                <span
+                  id="current-role"
+                  class="block text-xs capitalize opacity-75 sm:inline sm:text-sm"
+                >{@current_user.role}</span>
+                <span
+                  :if={@identity.scope}
+                  class="hidden opacity-75 xl:inline [overflow-wrap:anywhere]"
+                >
                   · {@identity.scope}
                 </span>
               </li>
               <li :if={@current_user}>
                 <.link href={~p"/sign-out"} method="delete" class="btn btn-ghost btn-sm">
-                  Sign out
+                  <.icon name="hero-arrow-right-on-rectangle" class="size-5" />
+                  <span class="max-sm:sr-only">Sign out</span>
                 </.link>
               </li>
             </ul>
           </div>
         </header>
 
-        <main class="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div class="mx-auto max-w-7xl space-y-4">
+        <main class="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <div class="page-content mx-auto max-w-7xl space-y-5">
             {render_slot(@inner_block)}
           </div>
         </main>
       </div>
     </div>
 
-    <.flash_group flash={@flash} />
+    <.flash_group flash={@flash} inline_error={!@current_user} />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :user, :map, required: true
+  attr :active, :atom, required: true
+
+  defp navigation(assigns) do
+    ~H"""
+    <ul class="app-nav" id={@id}>
+      <li :for={{label, path, icon, key} <- nav_items(@user)}>
+        <span :if={key == :users} class="nav-group">Identity &amp; access</span>
+        <span :if={key == :cert_authorities} class="nav-group">Administration</span>
+        <.link navigate={path} aria-current={@active == key && "page"}>
+          <.icon name={icon} class="size-[1.125rem]" />
+          {label}
+        </.link>
+      </li>
+    </ul>
     """
   end
 
@@ -187,12 +198,11 @@ defmodule SsmWeb.Layouts do
     items = [
       {"Dashboard", ~p"/dashboard", "hero-squares-2x2", :dashboard},
       {"Hosts", ~p"/hosts", "hero-server", :hosts},
+      {"Activity", ~p"/activities", "hero-clock", :activities},
       {"SSH users", ~p"/users", "hero-users", :users},
       {"SSH keys", ~p"/keys", "hero-key", :keys},
       {"Access", ~p"/access", "hero-shield-check", :access},
-      {"Grants", ~p"/grants", "hero-user-group", :grants},
-      {"Sync", ~p"/diff", "hero-arrows-right-left", :diff},
-      {"Activity", ~p"/activities", "hero-clock", :activities}
+      {"Grants", ~p"/grants", "hero-user-group", :grants}
     ]
 
     if match?(%{role: "admin"}, user),
@@ -215,12 +225,14 @@ defmodule SsmWeb.Layouts do
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :id, :string, default: "flash-group", doc: "the optional id of flash container"
 
+  attr :inline_error, :boolean, default: false
+
   def flash_group(assigns) do
     ~H"""
     <div id={@id} aria-live="polite">
       <.flash kind={:info} flash={@flash} />
       <.flash kind={:warning} flash={@flash} />
-      <.flash kind={:error} flash={@flash} />
+      <.flash :if={!@inline_error} kind={:error} flash={@flash} />
 
       <.flash
         id="client-error"
@@ -269,11 +281,11 @@ defmodule SsmWeb.Layouts do
       class="relative"
       phx-mounted={JS.ignore_attributes(["open"])}
     >
-      <summary class="btn btn-ghost btn-sm list-none" title="Theme">
+      <summary class="btn btn-ghost btn-sm list-none" title="Theme" aria-label="Theme">
         <.icon name="hero-swatch" class="size-4" />
         <span class="hidden sm:inline">Theme</span>
       </summary>
-      <div class="absolute right-0 z-30 mt-2 w-60 rounded-box border border-base-300 bg-base-100 p-3 shadow-lg">
+      <div class="fixed inset-x-3 top-14 z-30 mx-auto sm:absolute sm:inset-auto sm:right-0 sm:mt-2 sm:w-60 rounded-box border border-base-300 bg-base-100 p-3 shadow-lg">
         <div class="mb-1 text-xs font-semibold uppercase tracking-wide opacity-60">Design</div>
         <div class="grid grid-cols-2 gap-1">
           <form :for={design <- SsmWeb.Design.all()} method="post" action={~p"/design"}>

@@ -66,17 +66,36 @@ defmodule SsmWeb.DashboardLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/dashboard")
 
-      assert has_element?(view, ~s(#attention-drift a[href="/diff?filter=needs_sync"]), "1")
-      assert has_element?(view, ~s(#attention-auth a[href="/diff?filter=auth"]), "1")
-      assert has_element?(view, ~s(#attention-unreachable a[href="/diff?filter=unreachable"]))
+      assert has_element?(view, ~s(#attention-drift a[href="/hosts?result=needs_sync"]), "1")
+      assert has_element?(view, ~s(#attention-auth a[href="/hosts?result=auth"]), "1")
+      assert has_element?(view, ~s(#attention-unreachable a[href="/hosts?filter=down"]))
       assert has_element?(view, ~s(#attention-pending a[href="/hosts?filter=pending"]), "1")
+      {:ok, offline, _} = live(conn, ~p"/hosts?filter=down")
+      assert has_element?(offline, "#hosts-#{down.id}")
+      refute has_element?(offline, "#hosts-#{denied.id}")
       # fixtures carry no host key fingerprint: all four are unpinned
-      assert has_element?(view, "#attention-unpinned", "4")
+      assert has_element?(view, ~s(#attention-unpinned a[href="/hosts?filter=unpinned"]), "4")
     end
 
-    test "says so when nothing needs attention", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-      assert has_element?(view, "#attention-none", "Nothing needs attention")
+    test "offers setup only when empty and reserves the all-clear for checked hosts", %{
+      conn: conn
+    } do
+      Ssm.Diffs.StatusCache.reset()
+      {:ok, empty, _} = live(conn, ~p"/dashboard")
+      assert has_element?(empty, "#setup-steps a[href='/hosts']")
+      refute has_element?(empty, "#attention-none")
+
+      host =
+        host_fixture(%{
+          key_fingerprint: "ssh-ed25519 SHA256:fL66gvwaZdYDdKSZ3NwHakAvwnspoc1Lj5IAqcb4+4Q"
+        })
+
+      {:ok, pending, _} = live(conn, ~p"/dashboard")
+      assert has_element?(pending, "#attention-unchecked")
+      refute has_element?(pending, "#attention-none")
+      store(host, "synced", [])
+      {:ok, checked, _} = live(conn, ~p"/dashboard")
+      assert has_element?(checked, "#attention-none")
     end
   end
 

@@ -82,7 +82,7 @@ defmodule SsmWeb.UsersLive do
   ## Events: create/edit/delete/toggle (unchanged behavior)
 
   @impl true
-  def handle_event("more", _params, socket),
+  def handle_event("load_more", _params, socket),
     do: {:noreply, socket |> assign(:limit, socket.assigns.limit + @page_size) |> reload_users()}
 
   def handle_event("sort", %{"key" => key}, socket) do
@@ -546,10 +546,9 @@ defmodule SsmWeb.UsersLive do
       <.header>
         SSH users
         <:subtitle>
-          {@user_count} people or services whose keys ssm places on hosts. Open one to add its
-          keys; the login it gets on a host is set on the Access page.
+          Open a person or service to manage public keys. Choose their host logins in Access.
         </:subtitle>
-        <:actions>
+        <:actions :if={@user_count > 0 || @q || @status}>
           <.button id="new-user" variant="primary" phx-click="new">
             <.icon name="hero-plus" class="size-4" /> New SSH user
           </.button>
@@ -557,6 +556,7 @@ defmodule SsmWeb.UsersLive do
       </.header>
 
       <.list_search
+        :if={@user_count > 0 || @q || @status}
         id="users-search"
         q={@q}
         placeholder="Search user or comment"
@@ -565,19 +565,22 @@ defmodule SsmWeb.UsersLive do
         ]}
       />
 
-      <p :if={@user_count == 0 and (@q || @status)} class="text-sm opacity-60">
-        No matching SSH users.
-      </p>
-      <div
-        :if={@user_count == 0 and !(@q || @status)}
-        id="users-empty"
-        class="rounded-box border border-dashed border-base-300 p-6 text-center text-sm"
-      >
-        <p class="opacity-70">No SSH users yet. Add one, then give it keys and access.</p>
-        <.button variant="primary" class="mt-3" phx-click="new">
-          <.icon name="hero-plus" class="size-4" /> New SSH user
-        </.button>
-      </div>
+      <.empty_state :if={@user_count == 0} id="users-empty">
+        <%= cond do %>
+          <% @q || @status -> %>
+            No matching SSH users.
+          <% @current_user.role == "viewer" -> %>
+            No SSH users yet.
+          <% true -> %>
+            Add your first SSH user, then add a public key to their profile.
+        <% end %>
+        <:action>
+          <.button :if={@q || @status} patch={~p"/users"}>Clear filters</.button>
+          <.button :if={!(@q || @status)} id="new-user" variant="primary" phx-click="new">
+            <.icon name="hero-plus" class="size-4" /> New SSH user
+          </.button>
+        </:action>
+      </.empty_state>
 
       <div
         :if={MapSet.size(@selected) > 0}
@@ -599,7 +602,7 @@ defmodule SsmWeb.UsersLive do
         <button class="btn btn-ghost btn-sm" phx-click="clear-selection">Clear</button>
       </div>
 
-      <.view_toggle id="users-view" view={@view} />
+      <.view_toggle :if={@user_count > 0} id="users-view" view={@view} />
 
       <ul
         :if={@view == "cards" and @user_count > 0}
@@ -655,7 +658,7 @@ defmodule SsmWeb.UsersLive do
 
       <div :if={@user_count > @page_size} class="flex items-center gap-3 text-sm">
         <span id="users-position" class="opacity-70">{length(@rows)} of {@user_count}</span>
-        <.button :if={length(@rows) < @user_count} id="users-more" phx-click="more">
+        <.button :if={length(@rows) < @user_count} id="users-more" phx-click="load_more">
           Show {min(@page_size, @user_count - length(@rows))} more
         </.button>
       </div>

@@ -20,7 +20,8 @@ defmodule SsmWeb.DashboardLive do
      socket
      |> assign(page_title: "Dashboard")
      |> assign(stats(scope))
-     |> assign(:attention, attention(scope))
+     |> assign(host_summary(scope))
+     |> assign(:can_add_host, Scope.global?(scope) and user.role != "viewer")
      |> assign(:posture, posture_counts(scope))
      |> assign(:version, to_string(Application.spec(:ssm, :vsn)))
      |> assign(:schema_version, schema_version())
@@ -48,7 +49,7 @@ defmodule SsmWeb.DashboardLive do
     for %{id: id} = item <- attention, id in ["pending", "unreachable"] do
       case id do
         "pending" -> %{text: "#{item.count} pending sync", path: ~p"/hosts?filter=pending"}
-        "unreachable" -> %{text: "#{item.count} unreachable", path: ~p"/hosts?filter=offline"}
+        "unreachable" -> %{text: "#{item.count} unreachable", path: ~p"/hosts?filter=down"}
       end
     end
   end
@@ -62,12 +63,18 @@ defmodule SsmWeb.DashboardLive do
     end
   end
 
-  defp attention(scope) do
+  defp host_summary(scope) do
     hosts = Hosts.list_hosts(scope)
     cached = StatusCache.all()
     stored = HostChecks.stored(scope)
     statuses = Map.new(hosts, &{&1.id, HostStatus.derive(&1, cached[&1.id], stored[&1.id])})
-    Attention.items(hosts, statuses, Revocations.pending(scope))
+
+    %{
+      attention: Attention.items(hosts, statuses, Revocations.pending(scope)),
+      host_count: length(hosts),
+      disabled_host_count: Enum.count(hosts, & &1.disabled),
+      unchecked: Enum.count(statuses, fn {_, state} -> state == :unchecked end)
+    }
   end
 
   # Login security (Ssm.Posture): hosts with each finding, of those checked
@@ -86,8 +93,6 @@ defmodule SsmWeb.DashboardLive do
   # SSH user catalog (users, keys) is readable in full.
   defp stats(scope) do
     %{
-      host_count: Hosts.count_hosts(scope),
-      disabled_host_count: Hosts.count_disabled_hosts(scope),
       user_count: Users.count_users(),
       key_count: Users.count_keys(),
       authorization_count: Authorizations.count_authorizations(scope)
@@ -105,57 +110,21 @@ defmodule SsmWeb.DashboardLive do
     >
       <.header>
         Dashboard
-        <:subtitle>What needs attention, and the latest changes</:subtitle>
-        <:actions>
-          <span
-            id="version-pill"
-            class="badge badge-ghost font-mono text-xs"
-            title={"App v#{@version} · schema revision #{@schema_version}"}
-          >
-            v{@version} · schema {@schema_version}
-          </span>
+        <:subtitle>SSH access and host health</:subtitle>
+        <:actions :if={@host_count > 0}>
+          <.button navigate={~p"/hosts"} variant="primary">View hosts
+          <.icon name="hero-arrow-right" class="size-4" /></.button>
         </:actions>
       </.header>
 
-      <section id="attention" class="card bg-base-200">
-        <div class="card-body gap-2">
-          <h2 class="card-title text-base">Needs attention</h2>
-          <p :if={@attention == []} id="attention-none" class="text-sm opacity-70">
-            <.icon name="hero-check-circle" class="size-4 text-success" />
-            Nothing needs attention: every checked host is in sync.
-          </p>
-          <ul class="space-y-1">
-            <li :for={item <- @attention} id={"attention-#{item.id}"}>
-              <.link
-                navigate={item.path}
-                class="flex items-center gap-2 rounded px-2 py-1 hover:bg-base-300"
-              >
-                <.icon
-                  name={
-                    if item.tone == :error,
-                      do: "hero-exclamation-triangle",
-                      else: "hero-exclamation-circle"
-                  }
-                  class={["size-4", if(item.tone == :error, do: "text-error", else: "text-warning")]}
-                />
-                <span class="font-semibold">{item.title}:</span>
-                <span>{item.count} {if item.count == 1, do: "host", else: "hosts"}</span>
-                <span class="hidden opacity-60 sm:inline">— {item.hint}</span>
-                <.icon name="hero-chevron-right" class="ml-auto size-4 opacity-50" />
-              </.link>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="metrics">
         <.stat_card
           id="stat-hosts"
           navigate={~p"/hosts"}
           icon="hero-server"
           title="Hosts"
           value={@host_count}
-          detail={"#{@disabled_host_count} disabled"}
+          detail={if @disabled_host_count > 0, do: "#{@disabled_host_count} disabled"}
           actions={host_actions(@attention)}
         />
         <.stat_card
@@ -181,15 +150,87 @@ defmodule SsmWeb.DashboardLive do
         />
       </div>
 
-      <section id="login-security" class="card bg-base-200">
-        <div class="card-body gap-2">
-          <h2 class="card-title text-base">
-            <.icon name="hero-lock-closed" class="size-5" /> Login security
-          </h2>
-          <p :if={@posture.checked == 0} id="login-security-none" class="text-sm opacity-70">
-            No host checked yet: the periodic check reads it with the keys.
+      <div class="grid gap-5 md:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        <section id="attention" class="dashboard-section">
+          <%= if @host_count == 0 do %>
+            <h2>{if @can_add_host, do: "Set up SSH access", else: "No hosts in scope"}</h2>
+            <%= if @can_add_host do %>
+              <ol id="setup-steps">
+                <li :for={
+                  {step, title, hint, path} <- [
+                    {1, "Add a host", "Enter its address and verify its SSH key.", ~p"/hosts"},
+                    {2, "Choose an SSH user", "Add a person or service and their public key.",
+                     ~p"/users"},
+                    {3, "Assign access", "Choose the host and the login the user can use.",
+                     ~p"/access"}
+                  ]
+                }>
+                  <.link navigate={path} class="dashboard-row">
+                    <span class="step-number">{step}</span>
+                    <span><strong>{title}</strong><small>{hint}</small></span>
+                    <.icon name="hero-chevron-right" class="ml-auto size-4 shrink-0" />
+                  </.link>
+                </li>
+              </ol>
+            <% else %>
+              <p>Ask an administrator to assign a host to your account.</p>
+            <% end %>
+          <% else %>
+            <h2>Host status</h2>
+            <p :if={@disabled_host_count == @host_count}>
+              All hosts are disabled.
+              <.link class="link" navigate={~p"/hosts?filter=disabled"}>View disabled hosts</.link>
+            </p>
+            <p
+              :if={@attention == [] && @unchecked == 0 && @host_count > @disabled_host_count}
+              id="attention-none"
+            >
+              <.icon name="hero-check-circle" class="size-5 text-success" />
+              All enabled hosts were in sync at their last check.
+            </p>
+            <ul>
+              <li :for={item <- @attention} id={"attention-#{item.id}"}>
+                <.link navigate={item.path} class="dashboard-row">
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class={[
+                      "size-5 shrink-0",
+                      if(item.tone == :error, do: "text-error", else: "text-warning")
+                    ]}
+                  />
+                  <span><strong>{item.title}</strong><small>{item.hint}</small></span>
+                  <span class="ml-auto whitespace-nowrap">{item.count} {if item.count == 1,
+                    do: "host",
+                    else: "hosts"}</span>
+                  <.icon name="hero-chevron-right" class="size-4 shrink-0" />
+                </.link>
+              </li>
+              <li :if={@unchecked > 0} id="attention-unchecked">
+                <.link navigate={~p"/hosts?result=unchecked"} class="dashboard-row">
+                  <.icon name="hero-clock" class="size-5 shrink-0" />
+                  <span><strong>Keys not checked</strong><small>Review the hosts awaiting their first comparison.</small></span>
+                  <span class="ml-auto whitespace-nowrap">{@unchecked} {if @unchecked == 1,
+                    do: "host",
+                    else: "hosts"}</span>
+                  <.icon name="hero-chevron-right" class="size-4 shrink-0" />
+                </.link>
+              </li>
+            </ul>
+          <% end %>
+        </section>
+        <section id="login-security" class="dashboard-section">
+          <h2><.icon name="hero-lock-closed" class="size-5 text-primary" /> Login security</h2>
+          <p :if={@posture.checked == 0} id="login-security-none">
+            <%= cond do %>
+              <% @host_count == 0 -> %>
+                After the first security check, you’ll see which hosts allow password login, unrestricted sudo or switching to root.
+              <% @current_user.role == "viewer" -> %>
+                No results yet. An operator can run a login security check.
+              <% true -> %>
+                No results yet. In <.link navigate={~p"/hosts"} class="link">Hosts</.link>, open Tools and choose Check login security.
+            <% end %>
           </p>
-          <div :if={@posture.checked > 0} class="flex flex-wrap gap-2">
+          <div :if={@posture.checked > 0} class="grid">
             <.link
               :for={
                 {key, label} <- [
@@ -201,8 +242,8 @@ defmodule SsmWeb.DashboardLive do
               id={"login-security-#{key}"}
               navigate={~p"/hosts?filter=#{key}"}
               class={[
-                "flex items-center gap-2 rounded-box px-3 py-2 hover:bg-base-300",
-                if(@posture[key] > 0, do: "bg-base-100", else: "opacity-70")
+                "dashboard-row",
+                @posture[key] == 0 && "opacity-70"
               ]}
             >
               <span class={[
@@ -214,44 +255,50 @@ defmodule SsmWeb.DashboardLive do
               <span class="text-sm">{label}</span>
             </.link>
             <span class="self-center text-xs opacity-60">
-              of {@posture.checked} checked {if @posture.checked == 1, do: "host", else: "hosts"}
+              Across {@posture.checked} checked {if @posture.checked == 1, do: "host", else: "hosts"}
             </span>
           </div>
+        </section>
+      </div>
+
+      <section class="dashboard-section">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2>
+            <.link navigate={~p"/activities"} class="link link-hover">Recent activity
+            <.icon name="hero-arrow-up-right" class="size-4" /></.link>
+          </h2>
+          <.link
+            id="toggle-system-activity"
+            patch={if @system, do: ~p"/dashboard", else: ~p"/dashboard?system=1"}
+            class="link link-hover text-xs opacity-70"
+          >
+            {if @system, do: "Hide system activity", else: "Show system activity"}
+          </.link>
         </div>
+
+        <p :if={@recent_activity == []} class="text-sm opacity-60">
+          Host, user and access changes will appear here.
+        </p>
+
+        <ul id="recent-activity" class="space-y-1">
+          <li
+            :for={entry <- @recent_activity}
+            class="activity-row"
+          >
+            <.activity_badge type={entry.activity_type} />
+            <span class="font-medium" title={entry.action}>
+              {SsmWeb.ActivityText.action(entry.action)}
+            </span>
+            <span class="opacity-75">{entry.target}</span>
+            <span class="ml-auto flex-none text-xs opacity-60">
+              <.local_time at={entry.timestamp} zone={@time_zone} /> · {entry.actor_username}
+            </span>
+          </li>
+        </ul>
       </section>
-
-      <section class="card bg-base-200">
-        <div class="card-body">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="card-title text-base">Recent activity</h2>
-            <.link
-              id="toggle-system-activity"
-              patch={if @system, do: ~p"/dashboard", else: ~p"/dashboard?system=1"}
-              class="link link-hover text-xs opacity-70"
-            >
-              {if @system, do: "Hide system activity", else: "Show system activity"}
-            </.link>
-          </div>
-
-          <p :if={@recent_activity == []} class="text-sm opacity-60">No activity yet.</p>
-
-          <ul id="recent-activity" class="space-y-1">
-            <li
-              :for={entry <- @recent_activity}
-              class="flex items-center gap-3 rounded px-2 py-1.5 text-sm"
-            >
-              <.activity_badge type={entry.activity_type} />
-              <span class="font-medium" title={entry.action}>
-                {SsmWeb.ActivityText.action(entry.action)}
-              </span>
-              <span class="opacity-75">{entry.target}</span>
-              <span class="ml-auto flex-none text-xs opacity-60">
-                <.local_time at={entry.timestamp} zone={@time_zone} /> · {entry.actor_username}
-              </span>
-            </li>
-          </ul>
-        </div>
-      </section>
+      <p id="version-pill" class="text-right font-mono text-xs opacity-60">
+        v{@version} · schema {@schema_version}
+      </p>
     </Layouts.app>
     """
   end
@@ -267,13 +314,13 @@ defmodule SsmWeb.DashboardLive do
   # The card is a div: its main link and the action links must not nest.
   defp stat_card(assigns) do
     ~H"""
-    <div id={@id} class="stat rounded-box bg-base-200 transition hover:bg-base-300">
-      <div class="stat-figure text-primary">
-        <.icon name={@icon} class="size-6" />
-      </div>
-      <.link navigate={@navigate} class="contents">
-        <div class="stat-title">{@title}</div>
-        <div class="stat-value text-3xl">{@value}</div>
+    <div id={@id} class="metric">
+      <.link navigate={@navigate}>
+        <span class="flex items-center gap-2 text-sm"><.icon
+          name={@icon}
+          class="size-5 shrink-0 text-primary"
+        /> {@title}</span>
+        <span class="stat-value block text-3xl font-semibold">{@value}</span>
       </.link>
       <div :if={@detail} class="stat-desc">{@detail}</div>
       <div :if={@actions != []} class="stat-desc flex flex-wrap gap-x-3">

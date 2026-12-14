@@ -1,8 +1,8 @@
 defmodule SsmWeb.DiffLive do
   @moduledoc """
-  Diff viewer: per-host comparison of the DB's expected authorized_keys
-  against what is on the host, with single-host sync and sync-all — the
-  React DiffPage. Disabled hosts are marked and never touched
+  Unified Hosts workspace. HostList owns filtering, creation and connection tests.
+  This LiveView owns key checks, sync and host details, including per-host comparison of the DB's expected authorized_keys
+  against what is on the host. Disabled hosts are marked and never touched
   (non-negotiable rule #4); readonly logins surface as badges. A host-wide
   readonly marker stops a sync before any write; a login's own
   `user_readonly` skips only that login, the others are written and the
@@ -52,20 +52,7 @@ defmodule SsmWeb.DiffLive do
   alias SsmWeb.StatusText
   alias SsmWeb.SyncConfirm
 
-  # Result filters: value, label. `kinds/1` maps a filter to the result
-  # kinds it shows; `result_kind/2` classifies one host.
-  @filters [
-    {"all", "All hosts"},
-    {"needs_sync", "Needs sync"},
-    {"auth", "Key not accepted"},
-    {"unreachable", "Unreachable / timeout"},
-    {"dns", "Name does not resolve"},
-    {"other", "Other errors"},
-    {"unchecked", "Not checked"},
-    {"disabled", "Disabled"}
-  ]
-
-  @kinds ~w(synced needs_sync auth unreachable dns other unchecked disabled)a
+  alias SsmWeb.HostList
 
   # Opening the page never opens an SSH connection: every host shows its last
   # known result (`Ssm.HostStatus.derive/3`: this node's status cache, else
@@ -84,14 +71,15 @@ defmodule SsmWeb.DiffLive do
 
     socket =
       socket
-      |> assign(page_title: "Sync")
+      |> assign(page_title: "Hosts")
       |> assign(hosts: hosts, statuses: statuses, checks: checks, syncing: false)
       |> assign(sync_progress: nil)
       |> assign(detail: nil, detail_error: nil, detail_loading: false)
       |> assign(key_owners: %{}, host_auths: %{}, keyfiles: %{}, unknown_key: nil)
       |> assign(remove_user: nil, host_key: nil, host_key_busy: false)
       |> assign(host_form: nil, managed: nil)
-      |> assign(diff_search: "", diff_sort: nil, diff_filter: "all")
+      |> HostList.init()
+      |> SsmWeb.PostureCheckAll.init()
 
     {:ok, socket}
   end
@@ -114,12 +102,8 @@ defmodule SsmWeb.DiffLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    selected = fresh_host(socket, params["host_id"])
-
-    view = if params["view"] == "cards", do: "cards", else: "list"
-
-    filter =
-      if params["filter"] in Enum.map(@filters, &elem(&1, 0)), do: params["filter"], else: "all"
+    selected = if socket.assigns.live_action == :diff, do: fresh_host(socket, params["host_id"])
+    socket = if selected, do: socket, else: HostList.params(socket, params)
 
     socket =
       assign(socket,
@@ -128,10 +112,7 @@ defmodule SsmWeb.DiffLive do
         posture_checking: false,
         posture_ack: nil,
         detail: nil,
-        detail_error: nil,
-        diff_view: view,
-        diff_search: params["q"] || "",
-        diff_filter: filter
+        detail_error: nil
       )
 
     socket =
@@ -241,8 +222,12 @@ defmodule SsmWeb.DiffLive do
   defp login_rank(_login), do: 2
 
   @impl true
+  def handle_async(name, result, socket)
+      when name in [:refresh_all, :pin_host_keys, :test_connection],
+      do: HostList.handle_async(name, result, socket)
+
   def handle_async(:statuses, {:ok, _done}, socket) do
-    {:noreply, socket}
+    {:noreply, HostList.refresh_pending(socket)}
   end
 
   def handle_async(:statuses, {:exit, reason}, socket) do
@@ -360,6 +345,17 @@ defmodule SsmWeb.DiffLive do
      socket
      |> assign(:posture_checking, false)
      |> put_flash(:error, ErrorText.crashed("Checking login security", reason))}
+  end
+
+  # "Check login security" of all hosts; a host opened meanwhile shows its new read
+  def handle_async(:posture_check_all, result, socket) do
+    socket = SsmWeb.PostureCheckAll.finish(socket, result)
+
+    if host = socket.assigns.selected do
+      {:noreply, assign(socket, :posture, posture_of(socket, host.id))}
+    else
+      {:noreply, socket |> HostList.load_metadata() |> HostList.refilter()}
+    end
   end
 
   def handle_async(:remove_login, {:ok, {host, login, result}}, socket) do
@@ -481,9 +477,18 @@ defmodule SsmWeb.DiffLive do
 
   def handle_info({SyncRunner, :progress, _event}, socket), do: {:noreply, socket}
 
+  def handle_info({:refresh_result, _, _} = message, socket),
+    do: HostList.handle_info(message, socket)
+
+  def handle_info(:refilter, socket), do: HostList.handle_info(:refilter, socket)
+
+  def handle_info(:posture_result, socket),
+    do: {:noreply, SsmWeb.PostureCheckAll.progress(socket)}
+
   def handle_info({:host_check, host_id, {:ok, %HostCheck{} = check}}, socket) do
     {:noreply,
      socket
+     |> HostList.checked(host_id)
      |> update(:checks, &Map.put(&1, host_id, check))
      |> update(:statuses, &Map.put(&1, host_id, HostStatus.from_check(check)))}
   end
@@ -491,13 +496,16 @@ defmodule SsmWeb.DiffLive do
   def handle_info({:host_check, host_id, {:error, :disabled}}, socket) do
     {:noreply,
      socket
+     |> HostList.checked(host_id)
      |> update(:checks, &Map.delete(&1, host_id))
      |> update(:statuses, &Map.put(&1, host_id, :disabled))}
   end
 
   def handle_info({:host_check, host_id, {:error, reason}}, socket) do
     status = HostStatus.from_error(format_reason(reason))
-    {:noreply, update(socket, :statuses, &Map.put(&1, host_id, status))}
+
+    {:noreply,
+     socket |> HostList.checked(host_id) |> update(:statuses, &Map.put(&1, host_id, status))}
   end
 
   defp refresh_after_sync(socket, host) do
@@ -512,11 +520,11 @@ defmodule SsmWeb.DiffLive do
 
   @impl true
   def handle_event("select", %{"id" => id}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/diff?#{diff_query(socket, host_id: id)}")}
+    {:noreply, push_navigate(socket, to: ~p"/diff?host_id=#{id}")}
   end
 
   def handle_event("deselect", _params, socket) do
-    {:noreply, push_patch(socket, to: ~p"/diff?#{diff_query(socket, host_id: nil)}")}
+    {:noreply, push_navigate(socket, to: ~p"/hosts")}
   end
 
   # stop waiting for a slow host; the read itself is time-bounded on the host
@@ -732,22 +740,9 @@ defmodule SsmWeb.DiffLive do
     end
   end
 
-  def handle_event("diff-view", %{"view" => view}, socket) when view in ~w(cards list) do
-    {:noreply, push_patch(socket, to: ~p"/diff?#{diff_query(socket, view: view)}")}
-  end
-
-  # search and filter live in the URL (like the hosts and users lists)
-  def handle_event("diff-search", %{"q" => q}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/diff?#{diff_query(socket, q: q)}")}
-  end
-
-  def handle_event("diff-filter", %{"filter" => filter}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/diff?#{diff_query(socket, filter: filter)}")}
-  end
-
-  def handle_event("sort", %{"key" => key}, socket) do
-    {:noreply, update(socket, :diff_sort, &SsmWeb.TableSort.toggle(&1, key))}
-  end
+  def handle_event(event, params, %{assigns: %{selected: nil}} = socket)
+      when event in ~w(filter diff-filter search diff-search load_more sort view-mode new cancel validate save test_connection refresh_all pin_host_keys posture_check_all),
+      do: HostList.handle_event(event, params, socket)
 
   def handle_event("recheck-row", %{"id" => id}, socket) do
     case fresh_host(socket, id) do
@@ -1377,66 +1372,9 @@ defmodule SsmWeb.DiffLive do
       "#{login} can come back with the login, and a sync no longer empties it."
   end
 
-  # The page's URL query: defaults are left out (list view, no search, all).
-  defp diff_query(socket, overrides) do
-    a = socket.assigns
-
-    [
-      view: a.diff_view,
-      q: a.diff_search,
-      filter: a.diff_filter,
-      host_id: a.selected && a.selected.id
-    ]
-    |> Keyword.merge(overrides)
-    |> Enum.reject(fn {key, value} ->
-      value in [nil, ""] or {key, value} in [view: "list", filter: "all"]
-    end)
-  end
-
   defp format_reason({_code, message}) when is_binary(message), do: message
   defp format_reason(:not_found), do: "host not found"
   defp format_reason(other), do: ErrorText.reason(other)
-
-  # Hosts for the list view: filtered by result, searched (name/address) and
-  # sorted.
-  defp list_rows(assigns) do
-    assigns
-    |> card_rows()
-    |> filter_hosts(assigns.diff_search)
-    |> SsmWeb.TableSort.sort(assigns.diff_sort, diff_sorters(assigns.statuses))
-  end
-
-  # Hosts for the card view: filtered by result.
-  defp card_rows(assigns) do
-    Enum.filter(assigns.hosts, &(result_kind(&1, assigns) in kinds(assigns.diff_filter)))
-  end
-
-  defp kinds("all"), do: @kinds
-  defp kinds(filter), do: [String.to_existing_atom(filter)]
-
-  defp result_kind(%Host{id: id}, %{statuses: statuses, checks: checks}) do
-    case statuses[id] do
-      :disabled -> :disabled
-      :synced -> :synced
-      {:drift, _, _} -> :needs_sync
-      {:auth_failed, _} -> :auth
-      {_error, message} when is_binary(message) -> HostCheck.kind(checks[id]) || :other
-      _unchecked_or_loading -> :unchecked
-    end
-  end
-
-  defp filter_options(assigns) do
-    counts = Enum.frequencies_by(assigns.hosts, &result_kind(&1, assigns))
-
-    Enum.map(@filters, fn
-      {"all", label} -> {"#{label} (#{length(assigns.hosts)})", "all"}
-      {value, label} -> {"#{label} (#{counts[String.to_existing_atom(value)] || 0})", value}
-    end)
-  end
-
-  defp auth_count(assigns), do: Enum.count(assigns.hosts, &(result_kind(&1, assigns) == :auth))
-
-  defp checkable_count(hosts), do: Enum.count(hosts, &(not &1.disabled))
 
   # "checked 3 h ago" / "never checked" from the stored check.
   attr :check, :any, required: true
@@ -1452,40 +1390,8 @@ defmodule SsmWeb.DiffLive do
 
   defp ago(at), do: SyncConfirm.ago(at)
 
-  defp filter_hosts(hosts, search) do
-    case search |> String.trim() |> String.downcase() do
-      "" ->
-        hosts
-
-      needle ->
-        Enum.filter(hosts, fn host ->
-          String.contains?(String.downcase("#{host.name} #{host.address}"), needle)
-        end)
-    end
-  end
-
-  defp diff_sorters(statuses) do
-    %{
-      "name" => &SsmWeb.TableSort.string(&1.name),
-      "address" => &{SsmWeb.TableSort.string(&1.address), &1.port},
-      "status" => &diff_status_rank(statuses[&1.id]),
-      "differences" => &(-(diff_count(statuses[&1.id]) || -1))
-    }
-  end
-
-  defp diff_status_rank({:drift, _, _}), do: 1
-  defp diff_status_rank(:synced), do: 2
-  defp diff_status_rank(:loading), do: 3
-  defp diff_status_rank(:unchecked), do: 3
-  defp diff_status_rank(:disabled), do: 4
-  defp diff_status_rank({_error, _message}), do: 0
-
   # Sync is the call to action only when the last read found something to write
   defp drift?(status), do: match?({:drift, _, _}, status)
-
-  defp diff_count({:drift, missing, extra}), do: missing + extra
-  defp diff_count(:synced), do: 0
-  defp diff_count(_status), do: nil
 
   defp status_badge(assigns) do
     ~H"""
@@ -1516,199 +1422,19 @@ defmodule SsmWeb.DiffLive do
       flash={@flash}
       current_user={@current_user}
       pending_sync={@pending_sync}
-      active={:diff}
+      active={:hosts}
     >
-      <.header>
-        Sync
-        <:subtitle>Expected authorized_keys (database) vs actual (host)</:subtitle>
-        <:actions :if={!@selected}>
-          <.button
-            id="recheck-all"
-            phx-click="recheck"
-            disabled={@syncing}
-            data-confirm={"Check all #{checkable_count(@hosts)} hosts? ssm connects to each over SSH and reads its authorized_keys (nothing is written)."}
-          >
-            <.icon name="hero-arrow-path" class="size-4" /> Check all
-          </.button>
-          <.button
-            id="sync-all"
-            phx-click="sync_all"
-            disabled={@syncing}
-            data-confirm={SyncConfirm.all(@hosts, @statuses, @checks)}
-            data-confirm-type={"sync #{SyncConfirm.drifting_count(@hosts, @statuses)}"}
-            data-confirm-label="Sync all"
-          >
-            <.icon
-              name="hero-cloud-arrow-up"
-              class={["size-4", @syncing && "motion-safe:animate-spin"]}
-            /> Sync all
-          </.button>
-        </:actions>
-      </.header>
-
       <SyncProgress.bar :if={@sync_progress} progress={@sync_progress} />
-
-      <p :if={@hosts == []} class="text-sm opacity-60">No hosts configured.</p>
+      <HostList.workspace :if={!@selected} {assigns} />
 
       <.link
         :if={@selected}
         id="diff-back"
-        patch={~p"/diff?#{[view: @diff_view]}"}
-        class="link text-sm"
+        navigate={~p"/hosts"}
+        class="inline-flex items-center gap-2 text-sm font-medium hover:text-primary"
       >
-        ← all hosts
+        <.icon name="hero-arrow-left" class="size-4" /> Back to all hosts
       </.link>
-
-      <div
-        :if={!@selected and auth_count(assigns) > 0}
-        id="key-not-accepted"
-        class="alert alert-warning text-sm"
-      >
-        <.icon name="hero-key" class="size-4" />
-        <span>
-          {auth_count(assigns)} {if auth_count(assigns) == 1, do: "host", else: "hosts"} did not
-          accept ssm's key at the last check.
-        </span>
-        <button class="btn btn-ghost btn-xs" phx-click="diff-filter" phx-value-filter="auth">
-          Show
-        </button>
-      </div>
-
-      <div :if={!@selected} class="flex flex-wrap items-center gap-3">
-        <div id="diff-view-switcher" class="join">
-          <button
-            id="diff-view-list"
-            class={["btn btn-sm join-item", @diff_view == "list" && "btn-primary"]}
-            phx-click="diff-view"
-            phx-value-view="list"
-          >
-            <.icon name="hero-bars-3" class="size-4" /> List
-          </button>
-          <button
-            id="diff-view-cards"
-            class={["btn btn-sm join-item", @diff_view == "cards" && "btn-primary"]}
-            phx-click="diff-view"
-            phx-value-view="cards"
-          >
-            <.icon name="hero-squares-2x2" class="size-4" /> Cards
-          </button>
-        </div>
-        <form
-          :if={@diff_view == "list"}
-          id="diff-search"
-          phx-change="diff-search"
-          class="w-full sm:w-64"
-        >
-          <input
-            type="search"
-            name="q"
-            value={@diff_search}
-            placeholder="Search hosts by name or address…"
-            aria-label="Search hosts by name or address"
-            class="input input-sm w-full"
-            phx-debounce="200"
-            autocomplete="off"
-          />
-        </form>
-        <form id="diff-filter" phx-change="diff-filter" class="w-full sm:w-64">
-          <select name="filter" class="select select-sm w-full" aria-label="Filter by result">
-            {Phoenix.HTML.Form.options_for_select(filter_options(assigns), @diff_filter)}
-          </select>
-        </form>
-      </div>
-
-      <div :if={!@selected and @diff_view == "list" and @hosts != []} class="overflow-x-auto">
-        <.table
-          id="diff-list"
-          rows={list_rows(assigns)}
-          sort={@diff_sort}
-          row_id={&"diff-row-#{&1.id}"}
-          row_item={&Function.identity/1}
-          row_click={&JS.push("select", value: %{id: &1.id})}
-        >
-          <:col :let={host} label="Name" sort="name">
-            <%!-- a real button: the row click alone is not reachable by keyboard --%>
-            <button
-              id={"diff-open-#{host.id}"}
-              type="button"
-              class="link link-hover font-medium"
-              phx-click="select"
-              phx-value-id={host.id}
-            >
-              {host.name}
-            </button>
-            <p :if={host.comment} class="text-xs opacity-60">{host.comment}</p>
-          </:col>
-          <:col :let={host} label="Address" sort="address">{host.address}:{host.port}</:col>
-          <:col :let={host} label="Status" sort="status">
-            <.status_badge status={@statuses[host.id]} />
-            <.check_age :if={!host.disabled} check={@checks[host.id]} />
-          </:col>
-          <:col :let={host} label="Differences" sort="differences">
-            <span
-              :if={diff_count(@statuses[host.id])}
-              class={[
-                "tabular-nums",
-                (diff_count(@statuses[host.id]) > 0 && "font-medium text-warning") || "opacity-60"
-              ]}
-            >
-              {diff_count(@statuses[host.id])} difference(s)
-            </span>
-            <span :if={is_nil(diff_count(@statuses[host.id]))} class="opacity-40">—</span>
-          </:col>
-          <:action :let={host}>
-            <button
-              id={"recheck-row-#{host.id}"}
-              class="btn btn-ghost btn-xs"
-              phx-click="recheck-row"
-              phx-value-id={host.id}
-              disabled={host.disabled}
-              title="Check this host (reads it over SSH)"
-              aria-label="Check this host (reads it over SSH)"
-            >
-              <.icon name="hero-arrow-path" class="size-4" />
-            </button>
-            <button
-              id={"sync-row-#{host.id}"}
-              class="btn btn-ghost btn-xs"
-              phx-click="sync-row"
-              phx-value-id={host.id}
-              disabled={host.disabled || @syncing}
-              data-confirm={SyncConfirm.host(host, @statuses[host.id])}
-              title="Sync this host"
-              aria-label="Sync this host"
-            >
-              <.icon name="hero-cloud-arrow-up" class="size-4" />
-            </button>
-          </:action>
-        </.table>
-      </div>
-
-      <ul
-        :if={!@selected and @diff_view == "cards"}
-        id="diff-hosts"
-        class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
-      >
-        <li :for={host <- card_rows(assigns)}>
-          <button
-            id={"diff-host-#{host.id}"}
-            class={[
-              "flex w-full items-center justify-between gap-2 rounded-box bg-base-200 px-4 py-3",
-              "text-left transition hover:bg-base-300"
-            ]}
-            phx-click="select"
-            phx-value-id={host.id}
-          >
-            <span class="min-w-0">
-              <span class="block truncate font-medium">{host.name}</span>
-              <span class="block truncate text-xs opacity-60">{host.address}:{host.port}</span>
-              <.check_age :if={!host.disabled} check={@checks[host.id]} />
-            </span>
-            <.status_badge status={@statuses[host.id]} />
-          </button>
-        </li>
-      </ul>
-
       <section :if={@selected} id="diff-detail" class="card bg-base-200">
         <div class="card-body">
           <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -1786,15 +1512,24 @@ defmodule SsmWeb.DiffLive do
             :if={@detail_error && !setup?(@selected, @statuses)}
             class="alert alert-error text-sm"
             id="diff-detail-error"
+            role="alert"
           >
             <.icon name="hero-exclamation-triangle" class="size-4" />
-            {@detail_error}
+            <span class="min-w-0 [overflow-wrap:anywhere]">{@detail_error}</span>
+            <button
+              :if={@current_user.role != "viewer"}
+              type="button"
+              class="btn btn-sm"
+              phx-click="refresh"
+              disabled={@detail_loading}
+            >Retry read</button>
           </div>
 
           <div
             :if={@detail && @detail.read_error && !setup?(@selected, @statuses)}
             class="alert alert-error text-sm"
             id="diff-detail-read-error"
+            role="alert"
           >
             <.icon name="hero-exclamation-triangle" class="size-4" />
             Could not read the host's authorized_keys — the list below is incomplete: {@detail.read_error}
@@ -1810,17 +1545,24 @@ defmodule SsmWeb.DiffLive do
             neither sees nor manages them; a revocation in ssm does not reach them.
           </div>
 
-          <div :if={@detail_loading && !@detail} class="flex items-center gap-3 text-sm opacity-70">
-            <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
-            Reading the host over SSH… a host that does not answer takes up to the SSH timeout.
-            <button
-              id="cancel-read"
-              type="button"
-              class="btn btn-ghost btn-xs"
-              phx-click="cancel-read"
-            >
-              Cancel
-            </button>
+          <div :if={@detail_loading && !@detail} id="host-read-progress" class="space-y-4 py-3">
+            <div class="flex flex-wrap items-center gap-3 text-sm">
+              <span role="status">
+                <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+                Reading keys over SSH…
+              </span>
+              <button
+                id="cancel-read"
+                type="button"
+                class="btn btn-ghost btn-xs"
+                phx-click="cancel-read"
+              >
+                Cancel
+              </button>
+            </div>
+            <div aria-hidden="true" class="space-y-3">
+              <div :for={width <- ["w-1/3", "w-full", "w-3/4"]} class={["skeleton h-4", width]}></div>
+            </div>
           </div>
 
           <.login_diff

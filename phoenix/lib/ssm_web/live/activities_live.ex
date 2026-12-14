@@ -201,11 +201,14 @@ defmodule SsmWeb.ActivitiesLive do
         </div>
       </form>
 
-      <p :if={@entry_count == 0} class="text-sm opacity-60">
+      <.empty_state :if={@entry_count == 0} id="activity-empty">
         {if @search || @filter_type || @actor_name || @from || @to,
           do: "No matching activity.",
-          else: "No activity recorded."}
-      </p>
+          else: "No activity recorded. Changes to hosts, users, keys and access will appear here."}
+        <:action :if={@search || @filter_type || @actor_name || @from || @to}>
+          <.button patch={~p"/activities"}>Clear filters</.button>
+        </:action>
+      </.empty_state>
 
       <ul :if={@entry_count > 0} id="activities" phx-update="stream" class="space-y-1">
         <li
@@ -213,7 +216,7 @@ defmodule SsmWeb.ActivitiesLive do
           id={id}
           class="rounded-box bg-base-200 px-3 py-2 text-sm"
         >
-          <div class="flex items-center gap-3">
+          <div class="activity-row">
             <span class={["badge badge-sm flex-none", ActivityText.type_class(entry.activity_type)]}>
               {entry.activity_type}
             </span>

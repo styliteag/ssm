@@ -223,16 +223,24 @@ document.addEventListener("toggle", e => {
   if (!details.open) { list.removeAttribute("style"); return }
   const r = details.querySelector("summary").getBoundingClientRect()
   list.style.position = "fixed"
-  list.style.left = "auto"
-  list.style.right = `${window.innerWidth - r.right}px`
-  const h = list.offsetHeight
-  const below = r.bottom + 4
-  const flip = below + h > window.innerHeight && r.top - h - 4 > 0
-  list.style.top = `${flip ? r.top - h - 4 : below}px`
+  const margin = 12
+  list.style.right = "auto"
+  list.style.maxWidth = `calc(100vw - ${margin * 2}px)`
+  const left = Math.max(margin, r.right - list.offsetWidth)
+  list.style.left = `${Math.min(left, window.innerWidth - list.offsetWidth - margin)}px`
+  const below = window.innerHeight - r.bottom - margin
+  const above = r.top - margin
+  const flip = list.offsetHeight > below && above > below
+  list.style.maxHeight = `${Math.max(0, (flip ? above : below) - 4)}px`
+  list.style.overflowY = "auto"
+  list.style.flexWrap = "nowrap"
+  list.style.top = `${flip ? r.top - list.offsetHeight - 4 : r.bottom + 4}px`
 }, true)
 const closeMenus = () =>
   document.querySelectorAll("details[data-menu][open]").forEach(d => d.removeAttribute("open"))
-window.addEventListener("scroll", closeMenus, true)
+window.addEventListener("scroll", event => {
+  if (!event.target.closest?.("[data-menu] ul")) closeMenus()
+}, true)
 window.addEventListener("resize", closeMenus)
 
 // data-confirm through the styled <dialog id="confirm-dialog"> (root layout)
@@ -332,7 +340,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
 })
 
 // Show progress bar on live navigation and form submits
-topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
+topbar.config({barColors: {0: getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim()}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
@@ -356,8 +364,17 @@ window.addEventListener("phx:page-loading-stop", markThemeChoices)
 // close any open popover on outside click.
 document.addEventListener("click", e => {
   document.querySelectorAll("details[data-popover][open]").forEach(details => {
-    if (!details.contains(e.target)) details.removeAttribute("open")
+    if (!details.contains(e.target) || e.target.closest("#mobile-nav a, #host-more-filters button, #host-tools button")) details.open = false
   })
+})
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.defaultPrevented) return
+  const menu = document.querySelector("details[data-popover][open]")
+  if (menu) {
+    menu.open = false
+    menu.querySelector("summary").focus()
+  }
 })
 
 // connect if there are any LiveViews on the page
@@ -368,11 +385,18 @@ liveSocket.connect()
 // (sidebar, links): navigating away and back keeps the search. Clearing the
 // filters patches to an empty query, which is remembered too.
 const QUERY_KEY = path => `ssm:query:${path}`
+// Server-pushed patches (search, filters and sort) emit phx:navigate even
+// when there is no page-loading-stop. Never restore an individual host read.
+window.addEventListener("phx:navigate", ({detail}) => {
+  if (!detail.patch) return
+  try { sessionStorage.setItem(QUERY_KEY(location.pathname), location.search) } catch (_e) { /* private mode */ }
+})
 window.addEventListener("phx:page-loading-stop", ({detail}) => {
+  if (detail.kind !== "initial" || location.pathname === "/diff") return
   const key = QUERY_KEY(location.pathname)
   let saved = null
   try { saved = sessionStorage.getItem(key) } catch (_e) { return }
-  if (detail.kind !== "patch" && location.search === "" && saved) {
+  if (location.search === "" && saved) {
     liveSocket.js().patch(location.pathname + saved, {replace: true})
     return
   }

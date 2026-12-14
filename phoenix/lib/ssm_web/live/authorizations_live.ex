@@ -982,7 +982,7 @@ defmodule SsmWeb.AuthorizationsLive do
       <.header>
         Access
         <:subtitle>
-          {@authorization_count} access entries: an SSH user may log in to a host as a target login
+          Choose who can sign in to each host and which login they can use.
         </:subtitle>
         <:actions>
           <a
@@ -993,10 +993,15 @@ defmodule SsmWeb.AuthorizationsLive do
           >
             <.icon name="hero-arrow-down-tray" class="size-4" /> Export CSV
           </a>
-          <.button id="bulk-grant" phx-click="bulk-open">
+          <.button :if={@users != [] || @hosts != []} id="bulk-grant" phx-click="bulk-open">
             <.icon name="hero-user-group" class="size-4" /> Bulk add
           </.button>
-          <.button id="new-authorization" variant="primary" phx-click="new">
+          <.button
+            :if={@users != [] && @hosts != []}
+            id="new-authorization"
+            variant="primary"
+            phx-click="new"
+          >
             <.icon name="hero-plus" class="size-4" /> New access
           </.button>
         </:actions>
@@ -1074,12 +1079,19 @@ defmodule SsmWeb.AuthorizationsLive do
       />
 
       <.list_stats
-        :if={@view == "list"}
+        :if={@view == "list" && @all_authorizations != []}
         all_authorizations={@all_authorizations}
       />
 
-      <div :if={@view == "list"} class="flex flex-wrap items-end gap-3">
-        <form id="authorizations-filter" phx-change="filter" class="flex max-w-xl flex-1 gap-3">
+      <div
+        :if={@view == "list" && @users != [] && @hosts != []}
+        class="flex flex-wrap items-end gap-3"
+      >
+        <form
+          id="authorizations-filter"
+          phx-change="filter"
+          class="grid w-full max-w-xl grid-cols-1 gap-3 sm:grid-cols-2"
+        >
           <div class="flex-1">
             <.input
               type="select"
@@ -1117,9 +1129,26 @@ defmodule SsmWeb.AuthorizationsLive do
         </form>
       </div>
 
-      <p :if={@view == "list" and @authorization_count == 0} class="text-sm opacity-60">
-        No access found.
-      </p>
+      <.empty_state :if={@view == "list" and @authorization_count == 0} id="access-empty">
+        <%= cond do %>
+          <% @filter_user_id || @filter_host_id || @auth_search != "" -> %>
+            No access entries match these filters.
+          <% read_only?(@current_user) -> %>
+            No access entries in your scope.
+          <% @hosts == [] || @users == [] -> %>
+            Access requires a host and an SSH user. Start with the missing items below.
+          <% true -> %>
+            Choose New access to assign a host login. Review and sync the change in Hosts.
+        <% end %>
+        <:action>
+          <%= if @filter_user_id || @filter_host_id || @auth_search != "" do %>
+            <.button patch={~p"/access"}>Clear filters</.button>
+          <% else %>
+            <.button :if={@hosts == []} navigate={~p"/hosts"}>View hosts</.button>
+            <.button :if={@users == []} navigate={~p"/users"}>View SSH users</.button>
+          <% end %>
+        </:action>
+      </.empty_state>
 
       <div :if={@view == "list" and @authorization_count > 0} class="overflow-x-auto">
         <.table id="authorizations" rows={@streams.authorizations} sort={@auth_sort}>
@@ -1488,6 +1517,12 @@ defmodule SsmWeb.AuthorizationsLive do
     ~H"""
     <.modal id="bulk-grant-modal" box_class="max-w-3xl" on_cancel={JS.push("cancel")}>
       <:title>Bulk add access</:title>
+      <p :if={@users == []} class="mb-2 text-sm">
+        First <.link class="link" navigate={~p"/users"}>add an SSH user</.link>.
+      </p>
+      <p :if={@hosts == []} class="mb-2 text-sm">
+        First <.link class="link" navigate={~p"/hosts"}>choose a host</.link>.
+      </p>
 
       <p class="mb-3 text-sm opacity-70">
         Adds access as the login for every selected user on every selected host.
@@ -1496,7 +1531,7 @@ defmodule SsmWeb.AuthorizationsLive do
 
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
-          <div class="mb-1 flex items-center justify-between">
+          <div class="mb-1 flex flex-wrap items-center justify-between">
             <span class="text-sm font-medium">
               Users <span class="ml-1 opacity-60">{MapSet.size(@bulk.user_ids)} selected</span>
             </span>
@@ -1545,7 +1580,7 @@ defmodule SsmWeb.AuthorizationsLive do
         </div>
 
         <div>
-          <div class="mb-1 flex items-center justify-between">
+          <div class="mb-1 flex flex-wrap items-center justify-between">
             <span class="text-sm font-medium">
               Hosts <span class="ml-1 opacity-60">{MapSet.size(@bulk.host_ids)} selected</span>
             </span>
