@@ -86,6 +86,26 @@ defmodule Ssm.PostureTest do
     refute :sudo_all in rated.flags
   end
 
+  test "facts show UsePAM and whether passwd -l root keeps key logins" do
+    facts = Ssm.Posture.Rating.rate(@report).facts
+    assert hd(facts) =~ "UsePAM yes"
+    assert "passwd -l root keeps root's SSH key login (UsePAM yes)" in facts
+
+    no_pam =
+      update_in(@report["accounts"], fn [root, wim] ->
+        [put_in(root["sshd"]["usepam"], "no"), wim]
+      end)
+
+    facts = Ssm.Posture.Rating.rate(no_pam).facts
+    assert hd(facts) =~ "UsePAM no"
+    assert "passwd -l root would block root's SSH key login too (UsePAM no)" in facts
+
+    locked =
+      update_in(@report["accounts"], fn [root, wim] -> [%{root | "password" => "none"}, wim] end)
+
+    refute Enum.any?(Ssm.Posture.Rating.rate(locked).facts, &(&1 =~ "passwd -l"))
+  end
+
   test "a failed read keeps the last report and records the error", %{host: host} do
     MockClient.set_exec(host.id, @command, %Result{stdout: Jason.encode!(@report)})
     {:ok, _} = Posture.check_host(host.id)

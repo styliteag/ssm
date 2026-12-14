@@ -167,6 +167,7 @@ defmodule Ssm.Posture.Rating do
     [
       daemon_fact(report["daemon"], settings),
       root_fact(root, report["shadow"]),
+      lock_fact(report["daemon"], settings, root),
       su_fact(report["su"])
     ]
     |> Enum.reject(&is_nil/1)
@@ -178,13 +179,27 @@ defmodule Ssm.Posture.Rating do
     do:
       "sshd: PasswordAuthentication #{s["passwordauthentication"] || "?"} · " <>
         "KbdInteractiveAuthentication #{s["kbdinteractiveauthentication"] || s["challengeresponseauthentication"] || "?"} · " <>
-        "PermitRootLogin #{s["permitrootlogin"] || "?"}"
+        "PermitRootLogin #{s["permitrootlogin"] || "?"} · UsePAM #{s["usepam"] || "?"}"
 
   defp daemon_fact(_daemon, _settings), do: "no SSH server found"
 
   defp root_fact(_root, false), do: "the password file could not be read"
   defp root_fact(nil, _shadow), do: "root's shell refuses logins"
   defp root_fact(%{"password" => class}, _shadow), do: root_text(class)
+
+  # Without PAM, OpenSSH refuses every login of an account whose password is
+  # locked ("!" in the password file), keys included; with PAM it leaves
+  # that to PAM, which lets a key login of a locked account through.
+  defp lock_fact(%{"kind" => "openssh"}, %{} = s, %{"password" => class})
+       when class in ["usable", "empty"] do
+    case s["usepam"] do
+      "yes" -> "passwd -l root keeps root's SSH key login (UsePAM yes)"
+      "no" -> "passwd -l root would block root's SSH key login too (UsePAM no)"
+      _ -> nil
+    end
+  end
+
+  defp lock_fact(_daemon, _settings, _root), do: nil
 
   defp root_text("usable"), do: "root has a password"
   defp root_text(class), do: "root password: #{class}"
