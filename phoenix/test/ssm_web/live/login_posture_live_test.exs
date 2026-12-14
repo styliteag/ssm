@@ -1,0 +1,140 @@
+defmodule SsmWeb.LoginPostureLiveTest do
+  @moduledoc """
+  Login security (`Ssm.Posture`) in the web UI: the host page's section
+  and its "Check login security" button (operators and admins; a viewer
+  sees the stored result and cannot start a read), the hosts list's badge
+  and filters, the dashboard's counts.
+  """
+
+  use SsmWeb.OIDCCase
+
+  import Phoenix.LiveViewTest
+  import Ssm.Fixtures
+
+  alias Ssm.Ssh.{MockClient, Result}
+
+  @command "sh .ssm/script.sh get_login_posture deploy"
+
+  @report %{
+    "daemon" => %{"kind" => "openssh"},
+    "shadow" => true,
+    "su" => %{"binary" => true, "pam_found" => true, "pam" => []},
+    "doas" => [],
+    "groups" => %{},
+    "ranges" => [],
+    "accounts" => [
+      %{
+        "login" => "deploy",
+        "uid" => 1000,
+        "gid" => 1000,
+        "password" => "usable",
+        "groups" => "deploy",
+        "sshd" => %{"passwordauthentication" => "yes", "usepam" => "yes"},
+        "sshd_ranges" => [],
+        "sudo" => %{
+          "exit" => 0,
+          "output" =>
+            "User deploy may run the following commands on h:\n    (ALL) NOPASSWD: ALL\n"
+        }
+      },
+      %{
+        "login" => "backup",
+        "uid" => 1001,
+        "gid" => 1001,
+        "password" => "locked",
+        "groups" => "backup",
+        "sshd" => %{"passwordauthentication" => "yes", "usepam" => "yes"},
+        "sshd_ranges" => [],
+        "sudo" => %{"exit" => 1, "output" => "User backup is not allowed to run sudo on h."}
+      }
+    ]
+  }
+
+  setup do
+    start_supervised!(MockClient)
+    payload = Jason.encode!(%{version: "x", sha256: Ssm.Ssh.ScriptRunner.script_sha256()})
+    MockClient.set_default_exec(%Result{stdout: payload})
+    host = host_fixture(%{name: "web1"})
+    other = host_fixture(%{name: "web2"})
+    authorization_fixture(user_fixture(), host, %{login: "deploy"})
+    MockClient.set_exec(host.id, @command, %Result{stdout: Jason.encode!(@report)})
+    %{host: host, other: other}
+  end
+
+  defp login_as(conn, provider, role), do: sso_login(conn, provider, %{"orbit_role" => role})
+
+  test "an operator checks a host; findings first, the rest behind Show",
+       %{conn: conn, provider: p, host: host} do
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+    assert has_element?(lv, "#login-posture-none")
+
+    lv |> element("#login-posture-check") |> render_click()
+    render_async(lv)
+
+    assert has_element?(lv, "#login-posture-worst", "password login")
+    assert has_element?(lv, "#login-posture-accounts #posture-deploy-ssh[data-level=critical]")
+    assert has_element?(lv, "#posture-deploy-sudo", "ALL, no password")
+    assert has_element?(lv, "#login-posture-rest #posture-backup")
+  end
+
+  test "a viewer sees the stored result but cannot start a read",
+       %{conn: conn, provider: p, host: host} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    calls = length(MockClient.calls().exec)
+
+    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}")
+    assert has_element?(lv, "#posture-deploy-ssh[data-level=critical]")
+    refute has_element?(lv, "#login-posture-check")
+
+    render_hook(lv, "posture-check", %{})
+    assert length(MockClient.calls().exec) == calls
+  end
+
+  test "hosts list: badge and filters; dashboard counts",
+       %{conn: conn, provider: p, host: host, other: other} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    conn = login_as(conn, p, "admin")
+
+    {:ok, lv, _} = live(conn, ~p"/hosts")
+    assert has_element?(lv, "#posture-badge-#{host.id}", "password login")
+    refute has_element?(lv, "#posture-badge-#{other.id}")
+    assert has_element?(lv, "#filter-sudo_all", "(1)")
+
+    {:ok, lv, _} = live(conn, ~p"/hosts?filter=password_login")
+    assert has_element?(lv, "#hosts-#{host.id}")
+    refute has_element?(lv, "#hosts-#{other.id}")
+
+    {:ok, lv, _} = live(conn, ~p"/dashboard")
+    assert has_element?(lv, "#login-security-sudo_all", "1")
+    assert has_element?(lv, "#login-security-su_root", "0")
+  end
+
+  test "an operator acknowledges a finding with a comment and withdraws it",
+       %{conn: conn, provider: p, host: host} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+
+    lv |> element("#posture-deploy-sudo-ack-open") |> render_click()
+    lv |> form("#posture-ack-form", ack: %{comment: ""}) |> render_submit()
+    assert has_element?(lv, "#posture-ack-modal")
+
+    lv |> form("#posture-ack-form", ack: %{comment: "CI runner"}) |> render_submit()
+    refute has_element?(lv, "#posture-ack-modal")
+    assert has_element?(lv, "#posture-deploy-sudo[data-acked=true]")
+    assert has_element?(lv, "#posture-deploy-sudo-ack", "CI runner")
+    assert has_element?(lv, "#login-posture-acked", "1 acknowledged")
+
+    lv |> element("#posture-deploy-sudo-unack") |> render_click()
+    assert has_element?(lv, "#posture-deploy-sudo[data-acked=false]")
+  end
+
+  test "a viewer cannot acknowledge", %{conn: conn, provider: p, host: host} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}")
+    refute has_element?(lv, "#posture-deploy-sudo-ack-open")
+
+    render_hook(lv, "posture-ack-open", %{"login" => "deploy", "check" => "sudo"})
+    render_hook(lv, "posture-ack-save", %{"ack" => %{"comment" => "x"}})
+    assert Ssm.Posture.acks(host.id) == %{}
+  end
+end

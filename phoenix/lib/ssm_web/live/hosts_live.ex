@@ -37,7 +37,7 @@ defmodule SsmWeb.HostsLive do
   alias SsmWeb.Layouts
   alias SsmWeb.StatusText
 
-  @filters ~w(active all online offline unknown disabled pending unmanaged)
+  @filters ~w(active all online offline unknown disabled pending unmanaged password_login sudo_all su_root)
   @outside_scope HostForm.outside_scope()
 
   @page_size 100
@@ -117,6 +117,10 @@ defmodule SsmWeb.HostsLive do
     |> assign(:stored_checks, HostChecks.stored(scope))
     |> assign(:pending_revocations, Ssm.Diffs.Revocations.pending(scope))
     |> assign(
+      :postures,
+      Ssm.Posture.rated_all(scope)
+    )
+    |> assign(
       :auth_counts,
       Enum.frequencies_by(Authorizations.list_authorizations(scope, []), & &1.host_id)
     )
@@ -130,11 +134,11 @@ defmodule SsmWeb.HostsLive do
     cached = StatusCache.all()
     statuses = Map.new(hosts, &{&1.id, host_status(&1, tests[&1.id], cached, stored)})
 
-    pending = socket.assigns.pending_revocations
+    ctx = filter_ctx(socket.assigns)
 
     rows =
       hosts
-      |> Enum.filter(&matches_filter?(filter, &1, statuses[&1.id], {pending, stored}))
+      |> Enum.filter(&matches_filter?(filter, &1, statuses[&1.id], ctx))
       |> Enum.filter(&matches?(socket.assigns.q, [&1.name, &1.address, &1.comment, &1.username]))
       |> SsmWeb.TableSort.sort(socket.assigns.sort, host_sorters(socket.assigns, statuses))
 
@@ -173,8 +177,12 @@ defmodule SsmWeb.HostsLive do
   defp host_status(%Host{disabled: true}, _tested, _cached, _stored), do: :disabled
   defp host_status(_host, tested, _cached, _stored), do: tested
 
-  # `pending`: the revocation-pending marks (`Revocations.pending/1`), and
-  # the stored key checks
+  # what the filters read: the revocation-pending marks
+  # (`Revocations.pending/1`), the stored key checks and the rated login
+  # postures (`Ssm.Posture`)
+  defp filter_ctx(assigns),
+    do: {assigns.pending_revocations, assigns.stored_checks, assigns.postures}
+
   defp matches_filter?("active", host, _status, _ctx), do: not host.disabled
   defp matches_filter?("all", _host, _status, _ctx), do: true
   defp matches_filter?("online", _host, status, _ctx), do: HostStatus.reachable?(status)
@@ -182,12 +190,21 @@ defmodule SsmWeb.HostsLive do
   defp matches_filter?("unknown", _host, status, _ctx), do: status == :unchecked
   defp matches_filter?("disabled", _host, status, _ctx), do: status == :disabled
 
-  defp matches_filter?("pending", host, _status, {pending, _stored}),
+  defp matches_filter?("pending", host, _status, {pending, _stored, _postures}),
     do: Map.has_key?(pending, host.id)
 
   # a file sshd reads keys from that ssm does not manage (last key check)
-  defp matches_filter?("unmanaged", host, _status, {_pending, stored}),
+  defp matches_filter?("unmanaged", host, _status, {_pending, stored, _postures}),
     do: Ssm.Diffs.HostCheck.unmanaged?(stored[host.id])
+
+  # login security findings (Ssm.Posture.Rating flags)
+  defp matches_filter?(flag, host, _status, {_pending, _stored, postures})
+       when flag in ~w(password_login sudo_all su_root) do
+    case postures[host.id] do
+      %{flags: flags} -> String.to_existing_atom(flag) in flags
+      nil -> false
+    end
+  end
 
   defp pill_count(hosts, statuses, ctx, filter) do
     Enum.count(hosts, &matches_filter?(filter, &1, statuses[&1.id], ctx))
@@ -573,6 +590,45 @@ defmodule SsmWeb.HostsLive do
 
   # ADR-0012 §6: a grant reconcile removed access here; the keys stay on the
   # host until a sync succeeds.
+  attr :host, :map, required: true
+  attr :rated, :any, default: nil
+
+  # the host's worst login security finding (Ssm.Posture), links to its section
+  defp posture_badge(assigns) do
+    ~H"""
+    <.link
+      :if={@rated && !@host.disabled}
+      id={"posture-badge-#{@host.id}"}
+      navigate={host_path(@host.id) <> "#login-posture"}
+      class={["badge badge-sm whitespace-nowrap", SsmWeb.LoginPosture.badge(@rated.worst)]}
+      title={posture_title(@rated)}
+    >
+      {SsmWeb.LoginPosture.worst_text(@rated)}
+    </.link>
+    <span :if={!@rated && !@host.disabled} class="text-xs opacity-50">—</span>
+    """
+  end
+
+  # the accounts behind the worst finding, for the hover
+  defp posture_title(%{accounts: accounts}) do
+    accounts
+    |> Enum.map(fn a ->
+      [{"SSH password", a.ssh}, {"su", a.su}, {"sudo", a.sudo}]
+      |> Enum.filter(fn {_what, c} -> serious?(c) end)
+      |> Enum.map_join(", ", fn {what, c} -> "#{what} #{c.text}" end)
+      |> then(&{a.login, &1})
+    end)
+    |> Enum.reject(fn {_login, text} -> text == "" end)
+    |> Enum.map_join("; ", fn {login, text} -> "#{login}: #{text}" end)
+    |> case do
+      "" -> "No open password login, su to root or sudo finding"
+      text -> text
+    end
+  end
+
+  # an open (not acknowledged) critical or warning finding
+  defp serious?(cell), do: Ssm.Posture.Rating.open?(cell) and cell.level in [:critical, :warning]
+
   attr :pending, :any, default: nil
   attr :host, Host, required: true
 
@@ -656,7 +712,10 @@ defmodule SsmWeb.HostsLive do
               {"unknown", "Not checked"},
               {"disabled", "Disabled"},
               {"pending", "Pending sync"},
-              {"unmanaged", "Unmanaged key files"}
+              {"unmanaged", "Unmanaged key files"},
+              {"password_login", "Password login"},
+              {"sudo_all", "sudo ALL"},
+              {"su_root", "su → root"}
             ]
           }
           id={"filter-#{filter}"}
@@ -668,7 +727,12 @@ defmodule SsmWeb.HostsLive do
           phx-click="filter"
           phx-value-filter={filter}
         >
-          {label} ({pill_count(@all_hosts, @statuses, {@pending_revocations, @stored_checks}, filter)})
+          {label} ({pill_count(
+            @all_hosts,
+            @statuses,
+            {@pending_revocations, @stored_checks, @postures},
+            filter
+          )})
         </button>
       </div>
 
@@ -717,6 +781,7 @@ defmodule SsmWeb.HostsLive do
             <span>login {host.username}</span>
             <.limited_badge host={host} />
             <.revocation_badge host={host} pending={@pending_revocations[host.id]} />
+            <.posture_badge host={host} rated={@postures[host.id]} />
             <span :if={host.jump_via}>via {Map.get(@host_names, host.jump_via)}</span>
             <span :if={not host.disabled} id={"card-checked-#{host.id}"}>
               {checked_label(host.id, @tested_at, @stored_checks)}
@@ -776,6 +841,9 @@ defmodule SsmWeb.HostsLive do
             >
               {Map.get(@auth_counts, host.id, 0)}
             </.link>
+          </:col>
+          <:col :let={host} label="Login security">
+            <.posture_badge host={host} rated={@postures[host.id]} />
           </:col>
           <:col :let={host} label="Status" sort="status">
             <.link

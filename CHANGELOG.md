@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Login security per host, read only: for every account with a login shell (plus the logins ssm
+  manages), whether it can log in over SSH with a password from a remote address (from any
+  address, or only from the networks of a `Match Address` block), whether it can become root
+  with `su` and root's password (honouring `pam_wheel`, FreeBSD `pam_group` and
+  `pam_succeed_if`), and what it may run as root through sudo or doas (ALL, ALL without a
+  password, or the commands, flagging those that open a root shell such as `bash`, `vi` or
+  `less`). The periodic key check reads it on every host it reaches. The host page shows it in a
+  "Login security" section with a "Check login security" button; the hosts list shows the
+  host's worst finding, and the filters "Password login", "sudo ALL" and "su → root" find them.
+  The dashboard counts the hosts with each finding. ssm only reads this, never changes it, and
+  never reads a password hash off the host (only whether a password is set, locked or empty).
+- Login security findings can be acknowledged (admins and operators): with a comment, a finding
+  stays visible, dimmed with who, when and why, and no longer counts for the host's headline, the
+  hosts list filters or the dashboard. If the host's answer changes (for example limited sudo
+  becomes sudo ALL), the acknowledgement no longer applies and the finding counts again.
+  "Withdraw" takes it back. Both are in the activity log.
+
 ## [4.20.2] - 2026-12-13
 
 ### Changed

@@ -358,6 +358,41 @@ defmodule Ssm.Ssh.ScriptRunner do
     end
   end
 
+  @doc """
+  The host's login posture (`script.sh get_login_posture`, read only): how
+  accounts log in and become root, as the decoded JSON map. `logins` are
+  asked by name, like the listing (directory users are not enumerated).
+  """
+  @spec get_login_posture(module(), Target.t(), [String.t()]) :: {:ok, map()} | {:error, term()}
+  def get_login_posture(client \\ Ssm.Ssh, target, logins \\ []) do
+    asked =
+      logins
+      |> Enum.filter(&Login.host_safe?/1)
+      |> Enum.uniq()
+      |> Enum.map_join("", &(" " <> Shell.quote(&1)))
+
+    with :ok <- ensure_uploaded(client, target),
+         {:ok, %Result{} = result} <-
+           client.exec(target, "sh #{Shell.quote(@remote_path)} get_login_posture" <> asked, []) do
+      decoded = result.stdout |> String.replace_invalid() |> String.trim() |> Jason.decode()
+
+      case {result.exit_code, decoded} do
+        {0, {:ok, %{"accounts" => accounts} = posture}} when is_list(accounts) ->
+          {:ok, posture}
+
+        {0, _other} ->
+          {:error,
+           {:ssh_connect_failed,
+            "script.sh get_login_posture returned no report on #{target.name}"}}
+
+        _failed ->
+          {:error,
+           {:ssh_connect_failed,
+            "script.sh get_login_posture failed on #{target.name}: #{output(result.stderr)}"}}
+      end
+    end
+  end
+
   @doc "The remote script's `{version, sha256}` self-report."
   @spec version(module(), Target.t()) :: {:ok, map()} | {:error, term()}
   def version(client \\ Ssm.Ssh, target) do

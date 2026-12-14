@@ -21,6 +21,7 @@ defmodule SsmWeb.DashboardLive do
      |> assign(page_title: "Dashboard")
      |> assign(stats(scope))
      |> assign(:attention, attention(scope))
+     |> assign(:posture, posture_counts(scope))
      |> assign(:version, to_string(Application.spec(:ssm, :vsn)))
      |> assign(:schema_version, schema_version())
      |> assign(:system, false)}
@@ -67,6 +68,18 @@ defmodule SsmWeb.DashboardLive do
     stored = HostChecks.stored(scope)
     statuses = Map.new(hosts, &{&1.id, HostStatus.derive(&1, cached[&1.id], stored[&1.id])})
     Attention.items(hosts, statuses, Revocations.pending(scope))
+  end
+
+  # Login security (Ssm.Posture): hosts with each finding, of those checked
+  defp posture_counts(scope) do
+    rated = Map.values(Ssm.Posture.rated_all(scope))
+
+    %{
+      checked: length(rated),
+      password_login: Enum.count(rated, &(:password_login in &1.flags)),
+      sudo_all: Enum.count(rated, &(:sudo_all in &1.flags)),
+      su_root: Enum.count(rated, &(:su_root in &1.flags))
+    }
   end
 
   # Host and authorization counts follow the user's scope (ADR-0012); the
@@ -167,6 +180,45 @@ defmodule SsmWeb.DashboardLive do
           value={@authorization_count}
         />
       </div>
+
+      <section id="login-security" class="card bg-base-200">
+        <div class="card-body gap-2">
+          <h2 class="card-title text-base">
+            <.icon name="hero-lock-closed" class="size-5" /> Login security
+          </h2>
+          <p :if={@posture.checked == 0} id="login-security-none" class="text-sm opacity-70">
+            No host checked yet: the periodic check reads it with the keys.
+          </p>
+          <div :if={@posture.checked > 0} class="flex flex-wrap gap-2">
+            <.link
+              :for={
+                {key, label} <- [
+                  {:password_login, "SSH password login"},
+                  {:sudo_all, "sudo ALL"},
+                  {:su_root, "su → root"}
+                ]
+              }
+              id={"login-security-#{key}"}
+              navigate={~p"/hosts?filter=#{key}"}
+              class={[
+                "flex items-center gap-2 rounded-box px-3 py-2 hover:bg-base-300",
+                if(@posture[key] > 0, do: "bg-base-100", else: "opacity-70")
+              ]}
+            >
+              <span class={[
+                "text-2xl font-semibold tabular-nums",
+                @posture[key] > 0 && "text-warning"
+              ]}>
+                {@posture[key]}
+              </span>
+              <span class="text-sm">{label}</span>
+            </.link>
+            <span class="self-center text-xs opacity-60">
+              of {@posture.checked} checked {if @posture.checked == 1, do: "host", else: "hosts"}
+            </span>
+          </div>
+        </div>
+      </section>
 
       <section class="card bg-base-200">
         <div class="card-body">

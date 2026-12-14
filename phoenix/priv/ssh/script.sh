@@ -1167,6 +1167,259 @@ handle_version() {
     exit 0
 }
 
+# ---------------------------------------------------------------------------
+# Login posture (get_login_posture [login ...]): read only, writes nothing.
+# How someone gets into the host and on to root: sshd's password settings
+# per account (from any address and from each Match Address range), each
+# account's password class (never the hash: it does not leave awk), su's
+# PAM restriction, and the sudo / doas rules. Printed as one JSON object;
+# ssm rates it (Ssm.Posture). The accounts are every passwd entry with a
+# login shell plus the asked logins (directory users are not enumerated).
+# SSM_SYSROOT is a prefix for the tests.
+# ---------------------------------------------------------------------------
+
+posture_sshd_keys="passwordauthentication kbdinteractiveauthentication challengeresponseauthentication usepam authenticationmethods permitemptypasswords permitrootlogin allowusers denyusers allowgroups denygroups"
+
+# json_string <text>: <text> as a quoted JSON string
+json_string() {
+    printf '"%s"' "$(printf "%s" "$1" | json_escape)"
+}
+
+# password_classes: "<login> <class>" for every entry of the shadow file
+# (Linux /etc/shadow, BSD /etc/master.passwd): "empty" (no password at all),
+# "none" (no password set: "*", "!", "!!"), "locked" ("!" or "*LOCKED*" in
+# front of a hash) or "usable". Exit 1 when neither file is readable.
+password_classes() {
+    sysroot="${SSM_SYSROOT:-}"
+    for file in "${sysroot}/etc/shadow" "${sysroot}/etc/master.passwd"; do
+        [ -r "${file}" ] || continue
+        LC_ALL=C awk -F: '
+            /^[ \t]*#/ || NF < 2 { next }
+            {
+                p = $2
+                if (p == "") c = "empty"
+                else if (p ~ /^[!*]+$/) c = "none"
+                else if (p ~ /^!/ || p ~ /^\*LOCKED\*/) c = "locked"
+                else if (p ~ /^\*/) c = "none"
+                else c = "usable"
+                print $1, c
+            }' "${file}"
+        return 0
+    done
+    return 1
+}
+
+# posture_shell_ok <shell>: false for the shells that refuse a login
+posture_shell_ok() {
+    case "$1" in
+        */nologin|*/false|*/sync|*/halt|*/shutdown) return 1 ;;
+    esac
+    return 0
+}
+
+# posture_sshd_bin: the sshd binary, or "" (none, or dropbear)
+posture_sshd_bin() {
+    bin=$(command -v sshd 2>/dev/null) || bin=""
+    if [ -z "${bin}" ] && [ -x /usr/sbin/sshd ]; then bin=/usr/sbin/sshd; fi
+    printf "%s" "${bin}"
+}
+
+# posture_match_ranges: the address lists of the Match Address blocks of
+# sshd_config and its sshd_config.d drop-ins, one list per line
+posture_match_ranges() {
+    sysroot="${SSM_SYSROOT:-}"
+    for file in "${sysroot}/etc/ssh/sshd_config" "${sysroot}"/etc/ssh/sshd_config.d/*.conf; do
+        [ -r "${file}" ] || continue
+        LC_ALL=C awk '
+            tolower($1) == "match" {
+                for (i = 2; i < NF; i++) if (tolower($i) == "address") print $(i + 1)
+            }' "${file}"
+    done | sort -u
+}
+
+# posture_sample_addr <address list>: one address that the list matches,
+# "" when there is none (a negated entry is skipped): the network address
+# of a CIDR, "1" for every wildcard
+posture_sample_addr() {
+    printf "%s\n" "$1" | tr ',' '\n' | LC_ALL=C awk '
+        /^!/ || $0 == "" { next }
+        { a = $0; sub(/\/[0-9]+$/, "", a); gsub(/[*?]/, "1", a); print a; exit }'
+}
+
+# posture_sshd_json <sshd> <login> <addr>: the password settings sshd
+# applies to <login> connecting from <addr> (sshd -T -C), as a JSON object;
+# a setting sshd prints more than once (allowusers …) is joined by spaces
+posture_sshd_json() {
+    out=$(bounded "$1" -T -C "user=$2,host=ssm-posture-check,addr=$3" 2>/dev/null </dev/null) || {
+        printf 'null'
+        return 0
+    }
+    printf "{"
+    printf "%s\n" "${out}" | ssm_keys="${posture_sshd_keys}" LC_ALL=C awk '
+        BEGIN { n = split(ENVIRON["ssm_keys"], k, " "); for (i = 1; i <= n; i++) want[k[i]] = 1 }
+        ($1 in want) {
+            name = $1; $1 = ""; sub(/^ +/, "")
+            # not one ternary: mawk creates v[name] before it reads "name in v"
+            if (name in v) v[name] = v[name] " " $0
+            else { order[++n2] = name; v[name] = $0 }
+        }
+        END { for (i = 1; i <= n2; i++) print order[i] "\t" v[order[i]] }' | {
+        sep=""
+        while IFS="	" read -r name value; do
+            printf '%s"%s":%s' "${sep}" "${name}" "$(json_string "${value}")"
+            sep=","
+        done
+    }
+    printf "}"
+}
+
+# posture_daemon_json: which SSH server runs ("openssh", "dropbear" with
+# its arguments, or "unknown")
+posture_daemon_json() {
+    if [ -n "$(posture_sshd_bin)" ]; then
+        printf '{"kind":"openssh"}'
+        return 0
+    fi
+    args=$( { ps -eo args 2>/dev/null || ps w 2>/dev/null || true; } | { grep '[d]ropbear' || true; } | head -n 1)
+    if [ -n "${args}" ]; then
+        printf '{"kind":"dropbear","args":%s}' "$(json_string "${args}")"
+    else
+        printf '{"kind":"unknown"}'
+    fi
+}
+
+# posture_lines_json <regex> <file ...>: the lines of the files that are
+# not comments and match the extended <regex>, as a JSON list of strings
+posture_lines_json() {
+    pattern="$1"
+    shift
+    printf "["
+    sep=""
+    for file in "$@"; do
+        [ -r "${file}" ] || continue
+        lines=$(LC_ALL=C grep -E -v '^[[:space:]]*(#|$)' "${file}" | LC_ALL=C grep -E "${pattern}") || continue
+        while IFS= read -r line; do
+            printf '%s%s' "${sep}" "$(json_string "${line}")"
+            sep=","
+        done <<POSTURE_LINES
+${lines}
+POSTURE_LINES
+    done
+    printf "]"
+}
+
+# posture_group_line <name>: the group database line of <name>, or ""
+posture_group_line() {
+    case "$1" in ""|-*) return 0 ;; esac
+    if have_getent; then
+        getent group "$1" 2>/dev/null || true
+    else
+        ssm_group="$1" LC_ALL=C awk -F: '$1 == ENVIRON["ssm_group"] { print; exit }' \
+            "${SSM_SYSROOT:-}/etc/group" 2>/dev/null || true
+    fi
+}
+
+# posture_groups_json <name ...>: {"name": {"gid", "members"}} for the
+# groups su's PAM rules and sudo name
+posture_groups_json() {
+    printf "{"
+    sep=""
+    for group in "$@"; do
+        line=$(posture_group_line "${group}")
+        [ -n "${line}" ] || continue
+        gid=$(printf "%s" "${line}" | cut -d: -f3)
+        members=$(printf "%s" "${line}" | cut -d: -f4)
+        case "${gid}" in ""|*[!0-9]*) continue ;; esac
+        printf '%s%s:{"gid":%s,"members":%s}' "${sep}" "$(json_string "${group}")" "${gid}" \
+            "$(json_string "${members}")"
+        sep=","
+    done
+    printf "}"
+}
+
+# posture_sudo_json <login>: what `sudo -l -U <login>` prints (at most
+# 8 KiB) and its exit code, or null without sudo
+posture_sudo_json() {
+    if ! command -v sudo >/dev/null 2>&1; then
+        printf 'null'
+        return 0
+    fi
+    code=0
+    out=$(bounded sudo -n -l -U "$1" 2>&1 </dev/null | head -c 8192) || code=$?
+    printf '{"exit":%s,"output":%s}' "${code}" "$(json_string "${out}")"
+}
+
+handle_get_login_posture() {
+    sysroot="${SSM_SYSROOT:-}"
+    sshd=$(posture_sshd_bin)
+    shadow=false
+    if classes=$(password_classes); then shadow=true; else classes=""; fi
+    ranges=$(posture_match_ranges)
+    external="203.0.113.1"
+
+    printf '{"daemon":%s,"shadow":%s' "$(posture_daemon_json)" "${shadow}"
+    printf ',"su":{"binary":%s' "$(command -v su >/dev/null 2>&1 && echo true || echo false)"
+    printf ',"pam_found":%s' "$([ -r "${sysroot}/etc/pam.d/su" ] && echo true || echo false)"
+    printf ',"pam":%s}' "$(posture_lines_json 'pam_wheel|pam_group|pam_succeed_if|pam_rootok' \
+        "${sysroot}/etc/pam.d/su" "${sysroot}/etc/pam.d/su-l")"
+    printf ',"doas":%s' "$(posture_lines_json '.' \
+        "${sysroot}/etc/doas.conf" "${sysroot}/usr/local/etc/doas.conf")"
+    groups=$( { cat "${sysroot}/etc/pam.d/su" "${sysroot}/etc/pam.d/su-l" 2>/dev/null || true; } \
+        | { LC_ALL=C grep -o 'group=[A-Za-z0-9_.-]*' || true; } | cut -d= -f2 | sort -u | tr '\n' ' ')
+    # shellcheck disable=SC2086
+    printf ',"groups":%s' "$(posture_groups_json wheel root admin sudo ${groups})"
+    printf ',"ranges":['
+    sep=""
+    printf "%s\n" "${ranges}" | while IFS= read -r range; do
+        [ -n "${range}" ] || continue
+        printf '%s%s' "${sep}" "$(json_string "${range}")"
+        sep=","
+    done
+    printf '],"accounts":['
+
+    { do_getent_passwd_all; asked_passwd "$@"; } | {
+        seen="
+"
+        sep=""
+        while IFS=: read -r name _password uid gid _gecos home shell; do
+            case "${seen}" in *"
+${name}
+"*) continue ;; esac
+            seen="${seen}${name}
+"
+            login_ok "${name}" || continue
+            posture_shell_ok "${shell}" || continue
+            class=$(printf "%s\n" "${classes}" | ssm_login="${name}" LC_ALL=C awk \
+                '$1 == ENVIRON["ssm_login"] { print $2; exit }')
+            if [ -z "${class}" ]; then
+                if [ "${shadow}" = true ]; then class="directory"; else class="unknown"; fi
+            fi
+            case "${uid}" in ""|*[!0-9]*) uid=-1 ;; esac
+            case "${gid}" in ""|*[!0-9]*) gid=-1 ;; esac
+            groups=$(id -Gn "${name}" 2>/dev/null </dev/null) || groups=""
+            printf '%s{"login":%s,"uid":%s,"gid":%s,"shell":%s,"password":"%s","groups":%s' "${sep}" \
+                "$(json_string "${name}")" "${uid}" "${gid}" "$(json_string "${shell}")" "${class}" \
+                "$(json_string "${groups}")"
+            if [ -n "${sshd}" ]; then
+                printf ',"sshd":%s,"sshd_ranges":[' "$(posture_sshd_json "${sshd}" "${name}" "${external}")"
+                rsep=""
+                printf "%s\n" "${ranges}" | while IFS= read -r range; do
+                    addr=$(posture_sample_addr "${range}")
+                    [ -n "${addr}" ] || continue
+                    printf '%s{"range":%s,"settings":%s}' "${rsep}" "$(json_string "${range}")" \
+                        "$(posture_sshd_json "${sshd}" "${name}" "${addr}")"
+                    rsep=","
+                done
+                printf ']'
+            fi
+            printf ',"sudo":%s}' "$(posture_sudo_json "${name}")"
+            sep=","
+        done
+    }
+    printf ']}'
+    exit 0
+}
+
 #####################################
 # Script starts here
 #####################################
@@ -1183,6 +1436,7 @@ case "${command}" in
     set_authorized_keyfile)  handle_set_authorized_keyfile "$@" ;;
     get_ssh_keyfiles)        handle_get_ssh_keyfiles "$@" ;;
     has_keyfile)             handle_has_keyfile "$@" ;;
+    get_login_posture)       handle_get_login_posture "$@" ;;
     update)                  handle_update ;;
     version)                 handle_version ;;
     *)

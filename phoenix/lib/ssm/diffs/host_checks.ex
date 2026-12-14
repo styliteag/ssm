@@ -114,9 +114,20 @@ defmodule Ssm.Diffs.HostChecks do
     }
   end
 
+  # the key check, then the login posture (Ssm.Posture) of a host it
+  # reached; a posture read that fails is stored with its error and never
+  # fails the key check
   defp default_check(opts) do
     shared = [owners: owners()] ++ Keyword.take(opts, [:client])
-    fn id -> check_host(id, shared) end
+
+    fn id ->
+      result = check_host(id, shared)
+
+      with {:ok, %HostCheck{state: state}} when state != "error" <- result,
+           do: Ssm.Posture.check_host(id, Keyword.take(opts, [:client]))
+
+      result
+    end
   end
 
   defp safely(check, id) do

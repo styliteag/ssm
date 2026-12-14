@@ -23,6 +23,8 @@ defmodule SsmWeb.ActivityText do
     "create_rolled_back" => "creation rolled back",
     "forget_login" => "stopped managing a login",
     "forget_login_failed" => "could not stop managing a login",
+    "posture_ack" => "acknowledged a login security finding",
+    "posture_unack" => "withdrew a login security acknowledgement",
     "grant_create" => "grant created",
     "grant_delete" => "grant deleted",
     "grant_add" => "access added by a grant",

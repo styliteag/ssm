@@ -12,7 +12,7 @@ defmodule Ssm.Activity.ActionsTest do
   @stored ~w(
     create update delete import enable disable split merge bulk_grant
     sync sync_partial sync_failed sync_revocation sync_revocation_partial sync_revocation_failed
-    remove_keys remove_keys_failed forget_login forget_login_failed
+    remove_keys remove_keys_failed forget_login forget_login_failed posture_ack posture_unack
     grant_create grant_delete grant_add grant_remove grant_move
     admin_only_refused login_locked pin_host_key accept_host_key
     create_rolled_back customer_merge customer_delete group_delete probe_ssh mctl_remove_person

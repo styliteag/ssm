@@ -31,6 +31,9 @@ defmodule Ssm.Activity.Actions do
     remove_keys_failed: "remove_keys_failed",
     forget_login: "forget_login",
     forget_login_failed: "forget_login_failed",
+    # login security findings (Ssm.Posture)
+    posture_ack: "posture_ack",
+    posture_unack: "posture_unack",
     # grants (Ssm.Grants, Ssm.Grants.Expansion)
     grant_create: "grant_create",
     grant_delete: "grant_delete",

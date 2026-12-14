@@ -52,7 +52,9 @@ uid 0 — no whitespace, `:`, `/` or control character): a sync skips a stored l
 `host.disabled` blocks all SSH operations. `operators` (OIDC web accounts) and newer tables for the mctl
 contract are plural (contract spec names): `customers`, `groups`, `host_groups`, plus
 the `mctl_contract` library's `mctl_tokens`, `mctl_jobs`, `mctl_idempotency`, and `host_checks`
-(last result of the periodic key check per host, `ON DELETE CASCADE`), and `managed_logins`
+(last result of the periodic key check per host, `ON DELETE CASCADE`), `host_postures` (last login
+posture read per host, see "Login security", `ON DELETE CASCADE`), `posture_acks` (acknowledged
+findings, same section), and `managed_logins`
 (every `(host, login)` that ever held a grant; written by `Authorizations.create_authorization/1`,
 `ON DELETE CASCADE` — a sync empties such a login's file after its last grant is gone; pruned only by
 `Ssm.Hosts.ManagedLogins.forget/4`: admin "Managed logins" in the host page's "Host settings"
@@ -273,6 +275,32 @@ with `:role`/`:actor`) also refuse an SSH user holding a grant with admin-only o
 (`Users.check_admin_only/3`, `{:error, :admin_only_options}`, fails closed without a role, audited
 `admin_only_refused`). `test/ssm_web/scope_live_test.exs`
 enumerates every LiveView route: a new page fails the suite until it is classified there.
+
+**Login security** (`Ssm.Posture`, read only): `script.sh get_login_posture <login>…` reports, for
+every account with a login shell (`getent passwd` plus the asked logins: expected + managed), its
+password class from `/etc/shadow` or `/etc/master.passwd` (`usable|empty|locked|none`, `directory`
+when not in the readable file, `unknown`; the hash never leaves awk), `id -Gn` groups, the
+`sshd -T -C user=…,host=ssm-posture-check,addr=…` settings for an outside address (`203.0.113.1`)
+and per `Match Address` range of `sshd_config(.d)`, and `sudo -n -l -U` output (8 KiB cap); host-wide
+the daemon (openssh, dropbear with its arguments), su's PAM lines (`pam_wheel|pam_group|
+pam_succeed_if|pam_rootok`), doas rules and the relevant groups. `ScriptRunner.get_login_posture/3`
+decodes it; table `host_postures` keeps the raw report (`read_at`; a failed read keeps it and sets
+`error`/`error_at`, a fixed `ErrorCode` sentence). Rated on display by pure modules:
+`Ssm.Posture.Sshd` (password login: any address / some ranges / no), `Su` (su to root with root's
+password, PAM group gates, `trust` = without password), `Sudo` (sudo and doas: all/limited/none,
+NOPASSWD, root-shell commands) and `Rating` (levels `critical|warning|info|unknown|ok|na`, flags
+`password_login|sudo_all|su_root`). `Posture.check_host/2` refuses a disabled host before SSH (and
+forgets its row, as `Hosts.update_host/2` does on a disable); the `HostChecks.sweep/1` default
+check runs it after each key check that reached the host. UI: diff page section
+`SsmWeb.LoginPosture` (event `posture-check`, not for viewers), hosts list column and filters
+`password_login|sudo_all|su_root`, dashboard tile. Not in `/api/v2`, the checkmk export or the
+access matrix. Acknowledgements (`Ssm.Posture.Ack`, table `posture_acks`, unique host+login+check
+`ssh|su|sudo`, `ON DELETE CASCADE`): `Posture.ack/6` (scoped, comment required, stores the cell's
+text as `finding`) and `unack/5`, audited `posture_ack|posture_unack`; events
+`posture-ack-open|save|cancel`, `posture-unack` (not for viewers). `Rating.rate/2` marks a cell `ack`
+only while its text equals `finding` (else `stale_ack`); acknowledged cells count for neither
+`worst` nor `flags`. `Posture.rated_all/1` rates all hosts of a scope with their acknowledgements
+(hosts list, dashboard). Simulated in `test/ssm/ssh/script_login_posture_test.exs`; not run on a real host yet.
 
 **Certificate authorities** (`Ssm.Certs`, `Ssm.Certs.Access`, `Ssm.Certs.Principals`, page
 `/cert-authorities` `SsmWeb.CertAuthoritiesLive`, admin only): an SSH user with `user.kind = "ca"`

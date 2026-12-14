@@ -100,6 +100,18 @@ defmodule SsmWeb.DiffLive do
   # connection to a host is for operators and admins.
   defp read_only?(socket), do: socket.assigns.current_user.role == "viewer"
 
+  # the stored login posture and its rating with the host's acknowledgements
+  # (both in the assign, so an acknowledgement change re-renders the section)
+  defp posture_of(_socket, nil), do: nil
+
+  defp posture_of(socket, host_id) do
+    row = Ssm.Posture.get(Ssm.Scope.of(socket.assigns.current_user), host_id)
+    %{row: row, rated: Ssm.Posture.rated(row)}
+  end
+
+  defp ack_error(:no_finding), do: "Nothing to acknowledge: the finding is gone."
+  defp ack_error(_not_found), do: "This finding no longer exists. Check the host again."
+
   @impl true
   def handle_params(params, _uri, socket) do
     selected = fresh_host(socket, params["host_id"])
@@ -112,6 +124,9 @@ defmodule SsmWeb.DiffLive do
     socket =
       assign(socket,
         selected: selected,
+        posture: posture_of(socket, selected && selected.id),
+        posture_checking: false,
+        posture_ack: nil,
         detail: nil,
         detail_error: nil,
         diff_view: view,
@@ -323,6 +338,28 @@ defmodule SsmWeb.DiffLive do
       when name in [:host_key_probe, :host_key_pin, :host_key_accept] do
     text = ErrorText.crashed("Asking the host for its key", reason)
     {:noreply, update_host_key(socket, &%{&1 | state: {:error, text}})}
+  end
+
+  def handle_async(:posture, {:ok, {id, result}}, socket) do
+    socket = assign(socket, :posture_checking, false)
+
+    case {socket.assigns.selected, result} do
+      {%Host{id: ^id}, {:ok, _row}} ->
+        {:noreply, assign(socket, :posture, posture_of(socket, id))}
+
+      {_selected, {:error, :disabled}} ->
+        {:noreply, put_flash(socket, :error, "The host is disabled: ssm does not connect to it.")}
+
+      _other ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async(:posture, {:exit, reason}, socket) do
+    {:noreply,
+     socket
+     |> assign(:posture_checking, false)
+     |> put_flash(:error, ErrorText.crashed("Checking login security", reason))}
   end
 
   def handle_async(:remove_login, {:ok, {host, login, result}}, socket) do
@@ -625,6 +662,68 @@ defmodule SsmWeb.DiffLive do
     do:
       {:noreply,
        socket |> cancel_async(:host_key_probe) |> assign(host_key: nil, host_key_busy: false)}
+
+  # Login security (Ssm.Posture): read the host again, read only
+  def handle_event("posture-check", _params, socket) do
+    case {fresh_selected(socket), read_only?(socket)} do
+      {%Host{disabled: false, id: id}, false} ->
+        {:noreply,
+         socket
+         |> assign(:posture_checking, true)
+         |> start_async(:posture, fn -> {id, Ssm.Posture.check_host(id)} end)}
+
+      _other ->
+        {:noreply, socket}
+    end
+  end
+
+  # acknowledge a login security finding (Ssm.Posture.ack/6): a comment, then save
+  def handle_event("posture-ack-open", %{"login" => login, "check" => check}, socket) do
+    form = to_form(%{"comment" => ""}, as: :ack)
+    {:noreply, assign(socket, :posture_ack, %{login: login, check: check, form: form})}
+  end
+
+  def handle_event("posture-ack-cancel", _params, socket),
+    do: {:noreply, assign(socket, :posture_ack, nil)}
+
+  def handle_event("posture-ack-save", %{"ack" => %{"comment" => comment}}, socket) do
+    with %{login: login, check: check} <- socket.assigns.posture_ack,
+         %Host{id: id} <- fresh_selected(socket) do
+      user = socket.assigns.current_user
+      scope = Ssm.Scope.of(user)
+
+      case Ssm.Posture.ack(scope, id, login, check, comment, user.actor) do
+        {:ok, _ack} ->
+          {:noreply,
+           socket
+           |> assign(posture_ack: nil, posture: posture_of(socket, id))
+           |> put_flash(:info, "Acknowledged: it no longer counts until the finding changes.")}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          form = to_form(changeset |> Map.put(:action, :insert), as: :ack)
+          {:noreply, update(socket, :posture_ack, &%{&1 | form: form})}
+
+        {:error, reason} ->
+          {:noreply,
+           socket
+           |> assign(posture_ack: nil, posture: posture_of(socket, id))
+           |> put_flash(:error, ack_error(reason))}
+      end
+    else
+      _none -> {:noreply, assign(socket, :posture_ack, nil)}
+    end
+  end
+
+  def handle_event("posture-unack", %{"login" => login, "check" => check}, socket) do
+    with %Host{id: id} <- fresh_selected(socket) do
+      user = socket.assigns.current_user
+      scope = Ssm.Scope.of(user)
+      _ = Ssm.Posture.unack(scope, id, login, check, user.actor)
+      {:noreply, assign(socket, :posture, posture_of(socket, id))}
+    else
+      _none -> {:noreply, socket}
+    end
+  end
 
   def handle_event("refresh", _params, socket) do
     case fresh_selected(socket) do
@@ -1756,6 +1855,15 @@ defmodule SsmWeb.DiffLive do
           </details>
         </div>
       </section>
+
+      <SsmWeb.LoginPosture.section
+        :if={@selected && !@selected.disabled}
+        posture={@posture}
+        checking={@posture_checking}
+        ack={@posture_ack}
+        can_check={@current_user.role != "viewer"}
+        time_zone={@time_zone}
+      />
 
       <.modal :if={@host_form} id="host-modal" on_cancel={JS.push("host-cancel")}>
         <:title>Edit host</:title>

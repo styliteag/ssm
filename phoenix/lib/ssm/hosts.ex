@@ -115,7 +115,11 @@ defmodule Ssm.Hosts do
 
     with {:ok, updated} <- Repo.update(changeset) do
       # a status from before a disable/enable is stale (Ssm.HostStatus)
-      if Ecto.Changeset.changed?(changeset, :disabled), do: HostChecks.forget(updated.id)
+      if Ecto.Changeset.changed?(changeset, :disabled) do
+        HostChecks.forget(updated.id)
+        Ssm.Posture.forget(updated.id)
+      end
+
       {:ok, updated}
     end
   end
