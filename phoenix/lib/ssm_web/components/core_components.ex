@@ -277,7 +277,7 @@ defmodule SsmWeb.CoreComponents do
         aria-expanded="false"
         aria-controls={"#{@id}-list"}
         placeholder={@prompt || "Type to search…"}
-        class={["input input-sm w-full", @errors != [] && "input-error"]}
+        class={["input w-full", @errors != [] && "input-error"]}
       />
       <ul
         id={"#{@id}-list"}
@@ -617,7 +617,7 @@ defmodule SsmWeb.CoreComponents do
       end
 
     ~H"""
-    <table class="table table-zebra responsive-table">
+    <table id={"#{@id}-table"} class="table table-zebra responsive-table" phx-hook="StickyHead">
       <thead>
         <tr>
           <th :for={col <- @col} aria-sort={col[:sort] && aria_sort(@sort, col[:sort])}>

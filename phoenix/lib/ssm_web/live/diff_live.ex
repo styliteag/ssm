@@ -203,6 +203,9 @@ defmodule SsmWeb.DiffLive do
 
   defp home_missing?(login), do: login.home_state == "home_missing"
 
+  defp host_read_error(%HostDiff{read_error: error}), do: error
+  defp host_read_error(_detail), do: nil
+
   defp unavailable_summary([_one] = logins),
     do: unavailable_summary(logins, "login without its home")
 
@@ -1422,6 +1425,59 @@ defmodule SsmWeb.DiffLive do
     """
   end
 
+  # the first line of an owner group whose manual access row a user may remove
+  defp revocable_entry(entries, login, owners, auths) do
+    Enum.find_value(entries, fn {item, index} ->
+      auth = owner_auth(line_key(item.line, owners), login, auths)
+      if item.status != :extra_on_host and revocable?(auth), do: {auth, index}
+    end)
+  end
+
+  defp sync_preview({:drift, missing, extra}) do
+    [
+      missing > 0 && "adds #{missing} #{lines(missing)}",
+      extra > 0 && "removes #{extra} #{lines(extra)}"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" and ")
+    |> then(&"Sync #{&1}.")
+  end
+
+  defp lines(1), do: "key line"
+  defp lines(_n), do: "key lines"
+
+  defp pin_text(host) do
+    case Ssm.Hosts.PinState.of(host) do
+      :unpinned -> "host key not pinned"
+      _pinned -> "host key pinned"
+    end
+  end
+
+  defp jump_name(hosts, id),
+    do: Enum.find_value(hosts, "host ##{id}", &(&1.id == id && &1.name))
+
+  attr :status, :atom, required: true
+
+  defp change_mark(%{status: :missing_on_host} = assigns) do
+    ~H"""
+    <.icon name="hero-plus-circle" class="size-4 flex-none text-success" />
+    <span class="sr-only">Sync adds:</span>
+    """
+  end
+
+  defp change_mark(%{status: :extra_on_host} = assigns) do
+    ~H"""
+    <.icon name="hero-minus-circle" class="size-4 flex-none text-error" />
+    <span class="sr-only">Sync removes:</span>
+    """
+  end
+
+  defp change_mark(assigns) do
+    ~H"""
+    <span class="size-4 flex-none" aria-hidden="true"></span>
+    """
+  end
+
   defp item_class(:present), do: "badge-success"
   defp item_class(:missing_on_host), do: "badge-warning"
   defp item_class(:extra_on_host), do: "badge-error"
@@ -1460,7 +1516,12 @@ defmodule SsmWeb.DiffLive do
                 <span class="break-all">{@selected.name}</span>
                 <.status_badge status={@statuses[@selected.id]} />
               </h2>
-              <p class="text-xs opacity-60">{@selected.address}:{@selected.port}</p>
+              <p id="diff-detail-meta" class="text-xs opacity-60">
+                <span class="font-mono">{@selected.username}@{@selected.address}:{@selected.port}</span>
+                <span :if={@selected.jump_via}>· via {jump_name(@hosts, @selected.jump_via)}</span>
+                <span>· {pin_text(@selected)}</span>
+                <span :if={@selected.comment}>· {@selected.comment}</span>
+              </p>
               <.check_age
                 :if={!@selected.disabled}
                 id="diff-detail-age"
@@ -1589,6 +1650,28 @@ defmodule SsmWeb.DiffLive do
             </div>
           </div>
 
+          <div
+            :if={@detail && drift?(@statuses[@selected.id])}
+            id="sync-preview"
+            class="sync-preview flex flex-wrap items-center gap-x-4 gap-y-2 text-sm"
+          >
+            <span class="font-medium">{sync_preview(@statuses[@selected.id])}</span>
+            <span class="inline-flex items-center gap-1 text-xs opacity-80">
+              <.icon name="hero-plus-circle" class="size-4 text-success" /> added by Sync
+            </span>
+            <span class="inline-flex items-center gap-1 text-xs opacity-80">
+              <.icon name="hero-minus-circle" class="size-4 text-error" /> removed by Sync
+            </span>
+            <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-xs">
+              <input
+                id="changes-only"
+                type="checkbox"
+                class="toggle toggle-xs"
+                phx-click={JS.toggle_class("changes-only", to: "#diff-detail")}
+              /> Show changes only
+            </label>
+          </div>
+
           <.login_diff
             :for={login <- available_logins(@detail)}
             login={login}
@@ -1598,6 +1681,7 @@ defmodule SsmWeb.DiffLive do
             syncing={@syncing}
             host_auths={@host_auths}
             key_owners={@key_owners}
+            host_error={host_read_error(@detail)}
           />
 
           <details
@@ -1617,6 +1701,7 @@ defmodule SsmWeb.DiffLive do
               syncing={@syncing}
               host_auths={@host_auths}
               key_owners={@key_owners}
+              host_error={host_read_error(@detail)}
             />
           </details>
         </div>
@@ -1855,6 +1940,7 @@ defmodule SsmWeb.DiffLive do
   attr :syncing, :boolean, required: true
   attr :host_auths, :map, required: true
   attr :key_owners, :map, required: true
+  attr :host_error, :string, default: nil
 
   # one login of the host's diff: its badges and buttons, then its lines by SSH user
   defp login_diff(assigns) do
@@ -1906,7 +1992,11 @@ defmodule SsmWeb.DiffLive do
         </button>
       </div>
 
-      <div :if={@login.read_error} class="alert alert-warning py-2 text-xs">
+      <%!-- the host-wide read error is already shown once above the logins --%>
+      <div
+        :if={@login.read_error && @login.read_error != @host_error}
+        class="alert alert-warning py-2 text-xs"
+      >
         read failed: {@login.read_error}
       </div>
 
@@ -1924,7 +2014,12 @@ defmodule SsmWeb.DiffLive do
         </ul>
       </div>
 
-      <p :if={@login.items == []} class="text-xs opacity-60">No keys expected or present.</p>
+      <p :if={@login.items == [] && !@login.read_error} class="text-xs opacity-60">
+        No keys expected or present.
+      </p>
+      <p :if={@login.items == [] && @login.read_error} class="text-xs opacity-60">
+        Not read: this login's keys are unknown until a read succeeds.
+      </p>
 
       <div
         :for={{owner, entries} <- item_groups(@login.items, @key_owners)}
@@ -1936,12 +2031,30 @@ defmodule SsmWeb.DiffLive do
           <span :if={owner} class="font-medium">{owner.username}</span>
           <span :if={!owner}>No SSH user (ssm's own key, unknown keys)</span>
           <span>· {length(entries)} {if length(entries) == 1, do: "key", else: "keys"}</span>
+          <button
+            :for={
+              {auth, index} <-
+                [revocable_entry(entries, @login.login, @key_owners, @host_auths)]
+                |> Enum.reject(&is_nil/1)
+            }
+            :if={not @syncing}
+            id={"revoke-#{@login.login}-#{index}"}
+            class="btn btn-ghost btn-xs ml-auto flex-none text-error"
+            phx-click="remove-user-open"
+            phx-value-id={auth.id}
+            title="Remove this SSH user's access to this login (shows every key it holds here)"
+            aria-label={"Remove #{owner.username}'s access to #{@login.login} (shows every key it holds here)"}
+          >
+            <.icon name="hero-user-minus" class="size-4" /> Remove {owner.username}
+          </button>
         </div>
         <ul class="space-y-1 border-l-2 border-base-300 pl-2">
           <li
             :for={{item, index} <- entries}
             class="flex items-center gap-2 rounded bg-base-100 px-2 py-1"
+            data-status={item.status}
           >
+            <.change_mark status={item.status} />
             <.item_badge status={item.status} />
             <code
               id={"key-line-#{@login.login}-#{index}"}
@@ -1977,23 +2090,6 @@ defmodule SsmWeb.DiffLive do
             >
               {item.note}
             </span>
-            <button
-              :if={
-                item.status != :extra_on_host and not @syncing and
-                  revocable?(owner_auth(line_key(item.line, @key_owners), @login.login, @host_auths))
-              }
-              id={"revoke-#{@login.login}-#{index}"}
-              class="btn btn-ghost btn-xs ml-auto flex-none text-error"
-              phx-click="remove-user-open"
-              phx-value-id={
-                owner_auth(line_key(item.line, @key_owners), @login.login, @host_auths).id
-              }
-              title="Remove this SSH user's access to this login (shows every key it holds here)"
-              aria-label="Remove this SSH user's access to this login (shows every key it holds here)"
-            >
-              <.icon name="hero-user-minus" class="size-4" />
-              Remove {line_key(item.line, @key_owners).user.username}
-            </button>
             <.extra_key_actions
               :if={item.status == :extra_on_host and not @selected.disabled}
               info={extra_key_info(item.line, @key_owners)}

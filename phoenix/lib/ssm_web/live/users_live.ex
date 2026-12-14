@@ -568,7 +568,12 @@ defmodule SsmWeb.UsersLive do
           ]}
         />
 
-        <.view_toggle :if={@user_count > 0} id="users-view" view={@view} />
+        <div :if={@user_count > 0} class="flex items-center gap-3">
+          <span id="users-count" class="text-sm opacity-70" role="status">
+            {@user_count} {if @user_count == 1, do: "SSH user", else: "SSH users"}
+          </span>
+          <.view_toggle id="users-view" view={@view} />
+        </div>
       </div>
       <.empty_state :if={@user_count == 0} id="users-empty" icon="hero-users">
         <%= cond do %>
@@ -659,13 +664,6 @@ defmodule SsmWeb.UsersLive do
         </li>
       </ul>
 
-      <div :if={@user_count > @page_size} class="flex items-center gap-3 text-sm">
-        <span id="users-position" class="opacity-70">{length(@rows)} of {@user_count}</span>
-        <.button :if={length(@rows) < @user_count} id="users-more" phx-click="load_more">
-          Show {min(@page_size, @user_count - length(@rows))} more
-        </.button>
-      </div>
-
       <div :if={@view == "list" and @user_count > 0} class="overflow-x-auto">
         <.table
           id="users"
@@ -717,9 +715,16 @@ defmodule SsmWeb.UsersLive do
             </.link>
           </:col>
           <:action :let={row}>
-            <.user_actions row={row} />
+            <.user_actions row={row} align />
           </:action>
         </.table>
+      </div>
+
+      <div :if={@user_count > @page_size} class="flex items-center gap-3 text-sm">
+        <span id="users-position" class="opacity-70">{length(@rows)} of {@user_count}</span>
+        <.button :if={length(@rows) < @user_count} id="users-more" phx-click="load_more">
+          Show {min(@page_size, @user_count - length(@rows))} more
+        </.button>
       </div>
 
       <.modal :if={@form} id="user-modal" on_cancel={JS.push("cancel")}>
@@ -747,6 +752,7 @@ defmodule SsmWeb.UsersLive do
   end
 
   attr :row, :map, required: true
+  attr :align, :boolean, default: false, doc: "table rows: keep each action in its column"
 
   defp user_actions(assigns) do
     ~H"""
@@ -761,6 +767,14 @@ defmodule SsmWeb.UsersLive do
     >
       <.icon name="hero-scissors" class="size-4" />
     </button>
+    <%!-- keeps the other actions in their columns when there is nothing to split --%>
+    <span
+      :if={@align and @row.key_count <= 1}
+      class="btn btn-ghost btn-xs invisible"
+      aria-hidden="true"
+    >
+      <.icon name="hero-scissors" class="size-4" />
+    </span>
     <button
       id={"toggle-user-#{@row.id}"}
       class="btn btn-ghost btn-xs"

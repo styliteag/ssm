@@ -134,17 +134,37 @@ defmodule SsmWeb.HostsLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/hosts")
 
-    assert has_element?(view, "#hosts-#{up.id} .badge", "online")
-    assert has_element?(view, "#hosts-#{drifted.id} .badge", "online")
+    # one status per row: the key check names a reached host's state
+    assert has_element?(view, "#hosts-#{up.id} .badge", "in sync")
+    assert has_element?(view, "#hosts-#{drifted.id} .badge", "needs sync")
+    refute has_element?(view, "#conn-#{up.id}")
     assert has_element?(view, "#hosts-#{down.id} .badge", "unreachable")
     assert has_element?(view, "#hosts-#{fresh.id} .badge", "not checked")
 
     assert has_element?(view, "#filter-online", "Online (2)")
-    assert has_element?(view, "#filter-offline", "Unreachable (1)")
+    assert has_element?(view, "#filter-offline", "Connection errors (1)")
 
     view |> element("#filter-offline") |> render_click()
     assert has_element?(view, "#hosts-#{down.id}")
     refute has_element?(view, "#hosts-#{up.id}")
+  end
+
+  test "filter counts describe the rows they list, search included", %{conn: conn} do
+    up = host_fixture(%{name: "alpha-web"})
+    down = host_fixture(%{name: "beta-db"})
+    Ssm.Diffs.StatusCache.put(up.id, :synced)
+    Ssm.Diffs.StatusCache.put(down.id, {:error, "boom"})
+
+    {:ok, view, _html} = live(conn, ~p"/hosts?q=alpha")
+
+    assert has_element?(view, "#filter-active", "Active (1)")
+    assert has_element?(view, "#filter-offline", "Connection errors (0)")
+    assert has_element?(view, "#diff-filter option[value=synced]", "In sync (1)")
+    assert has_element?(view, "#hosts-count", "1 of 2 hosts")
+
+    {:ok, view, _html} = live(conn, ~p"/hosts?filter=offline")
+    assert has_element?(view, "#diff-filter option[value=all]", "All key results (1)")
+    assert has_element?(view, "#diff-filter option[value=synced]", "In sync (0)")
   end
 
   test "columns sort on click", %{conn: conn} do

@@ -42,11 +42,11 @@ defmodule SsmWeb.HostStatusLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/hosts")
 
-      assert has_element?(view, "#hosts-#{synced.id} .badge", "online")
+      assert has_element?(view, "#hosts-#{synced.id} .badge", "in sync")
       assert has_element?(view, "#hosts-#{denied.id} .badge", "key not accepted")
       assert has_element?(view, "#hosts-#{rekeyed.id} .badge", "host key changed")
       assert has_element?(view, "#hosts-#{dead.id} .badge", "unreachable")
-      assert has_element?(view, "#filter-offline", "Unreachable (3)")
+      assert has_element?(view, "#filter-offline", "Connection errors (3)")
       assert has_element?(view, "#filter-unknown", "Not checked (0)")
     end
 
@@ -64,7 +64,7 @@ defmodule SsmWeb.HostStatusLiveTest do
       StatusCache.put(host.id, :synced)
 
       {:ok, view, _html} = live(conn, ~p"/hosts")
-      assert has_element?(view, "#hosts-#{host.id} .badge", "online")
+      assert has_element?(view, "#hosts-#{host.id} .badge", "in sync")
 
       # disabled and enabled again on the host's page (one place for host changes)
       {:ok, page, _html} = live(conn, ~p"/diff?host_id=#{host.id}")

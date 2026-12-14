@@ -85,8 +85,17 @@ defmodule SsmWeb.AuthorizationsLive do
      |> assign(:cols_limit, nil)
      |> assign(:auth_search, params["q"] || "")
      |> assign(:query, params)
-     |> reload_authorizations()}
+     |> reload_authorizations()
+     |> open_new_from_link(params["new"])}
   end
+
+  # ?new=1 (e.g. "Add access" on an SSH user's page): the form opens with the
+  # user and host of the link already chosen. Viewers get the list only.
+  defp open_new_from_link(socket, "1") do
+    if read_only?(socket.assigns.current_user), do: socket, else: new_form(socket)
+  end
+
+  defp open_new_from_link(socket, _new), do: socket
 
   # Host-bearing reads and writes go through the user's scope (ADR-0012):
   # rows on out-of-scope hosts are invisible and act as missing.
@@ -337,18 +346,7 @@ defmodule SsmWeb.AuthorizationsLive do
     {:noreply, push_patch(socket, to: ~p"/access?#{query}")}
   end
 
-  def handle_event("new", _params, socket) do
-    attrs =
-      %{}
-      |> maybe_put("user_id", socket.assigns.filter_user_id)
-      |> maybe_put("host_id", socket.assigns.filter_host_id)
-
-    {:noreply,
-     assign(socket,
-       form: to_form(Authorizations.change_authorization(%Authorization{}, attrs)),
-       editing: nil
-     )}
-  end
+  def handle_event("new", _params, socket), do: {:noreply, new_form(socket)}
 
   def handle_event("edit", %{"id" => id}, socket) do
     case Authorizations.get_authorization(scope(socket), parse_id(id)) do
@@ -1355,6 +1353,18 @@ defmodule SsmWeb.AuthorizationsLive do
       />
     </Layouts.app>
     """
+  end
+
+  defp new_form(socket) do
+    attrs =
+      %{}
+      |> maybe_put("user_id", socket.assigns.filter_user_id)
+      |> maybe_put("host_id", socket.assigns.filter_host_id)
+
+    assign(socket,
+      form: to_form(Authorizations.change_authorization(%Authorization{}, attrs)),
+      editing: nil
+    )
   end
 
   defp read_only?(%{role: "viewer"}), do: true

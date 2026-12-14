@@ -856,11 +856,11 @@ select.picker-list option:checked {
   .table:has(#hosts), .table:has(#hosts) :is(thead,tbody) { display: block; }
   .table:has(#hosts) tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 9% 8% 12% 17% 13% 8.5rem;
+    grid-template-columns: minmax(0, 1fr) 10% 8% 13% 22% 8.5rem;
     align-items: center;
   }
   .table:has(#hosts):has([data-label="Jump via"]) tr {
-    grid-template-columns: minmax(0, 1fr) 8% 8% 8% 11% 15% 13% 8.5rem;
+    grid-template-columns: minmax(0, 1fr) 9% 9% 7% 12% 20% 8.5rem;
   }
   .table:has(#hosts) :is(td,th) { min-width: 0; padding-inline: .3rem; font-size: .8rem; border-bottom: 0; }
   .table:has(#hosts) th { font-size: .75rem; white-space: normal; }
@@ -923,3 +923,25 @@ select.picker-list option:checked {
   border-left: 3px solid var(--color-warning);
   border-radius: var(--radius-field);
 }
+
+/* Long tables: StickyHead (app.js) moves the head down while the window
+   scrolls; give it an opaque background and a shadow while it floats. */
+.table thead { position: relative; z-index: 3; }
+.table[data-stuck] thead {
+  background: color-mix(in oklab, var(--sheet, var(--color-base-100)), var(--color-base-content) 4%);
+  box-shadow: 0 1px 0 var(--line), 0 8px 12px -10px rgb(0 0 0 / .45);
+}
+.table[data-stuck] thead th { background: inherit; }
+
+/* Host page: what a Sync changes, and an optional view of only those lines. */
+.sync-preview {
+  padding: .625rem .875rem;
+  border-radius: var(--radius-field);
+  background: color-mix(in oklab, var(--color-warning) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-warning) 35%, transparent);
+}
+#diff-detail li[data-status="missing_on_host"] { box-shadow: inset 3px 0 var(--color-success); }
+#diff-detail li[data-status="extra_on_host"] { box-shadow: inset 3px 0 var(--color-error); }
+#diff-detail.changes-only li[data-status="present"] { display: none; }
+#diff-detail.changes-only [data-owner]:not(:has(li:not([data-status="present"]))) { display: none; }
+#diff-detail.changes-only [data-login]:not(:has(li:not([data-status="present"]))) { display: none; }

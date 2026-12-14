@@ -54,12 +54,12 @@ defmodule SsmWeb.HostList do
     {"active", "Active"},
     {"all", "All"},
     {"pending", "Pending sync"},
-    {"offline", "Unreachable"}
+    {"offline", "Connection errors"}
   ]
   @extra_filters [
     {"online", "Online"},
     {"unknown", "Not checked"},
-    {"down", "Unreachable only"},
+    {"down", "Unreachable / timeout"},
     {"disabled", "Disabled"},
     {"unpinned", "No pinned host key"},
     {"changed", "Host key changed"},
@@ -208,22 +208,41 @@ defmodule SsmWeb.HostList do
 
     ctx = filter_ctx(socket.assigns)
 
-    rows =
-      hosts
-      |> Enum.filter(&matches_filter?(filter, &1, statuses[&1.id], ctx))
-      |> Enum.filter(
-        &(result == "all" or result_kind(&1, socket.assigns) == String.to_existing_atom(result))
+    # Each count describes what its button would list: the other active
+    # dimensions (search, key result, status filter) stay applied.
+    searched =
+      Enum.filter(
+        hosts,
+        &matches?(socket.assigns.q, [&1.name, &1.address, &1.comment, &1.username])
       )
-      |> Enum.filter(&matches?(socket.assigns.q, [&1.name, &1.address, &1.comment, &1.username]))
+
+    in_result? =
+      &(result == "all" or result_kind(&1, socket.assigns) == String.to_existing_atom(result))
+
+    in_filter? = &matches_filter?(filter, &1, statuses[&1.id], ctx)
+
+    rows =
+      searched
+      |> Enum.filter(&(in_filter?.(&1) and in_result?.(&1)))
       |> SsmWeb.TableSort.sort(socket.assigns.sort, host_sorters(socket.assigns, statuses))
+
+    result_pool = Enum.filter(searched, in_filter?)
 
     socket
     |> assign(
       :counts,
       Map.new(@filters, fn key ->
-        {key, Enum.count(hosts, &matches_filter?(key, &1, statuses[&1.id], ctx))}
+        {key,
+         Enum.count(
+           searched,
+           &(in_result?.(&1) and matches_filter?(key, &1, statuses[&1.id], ctx))
+         )}
       end)
     )
+    |> assign(:result_counts, %{
+      total: length(result_pool),
+      kinds: Enum.frequencies_by(result_pool, &result_kind(&1, socket.assigns))
+    })
     |> assign(:connections, statuses)
     |> assign(:rows, rows)
     |> assign(:shown, Enum.take(rows, socket.assigns.limit))
@@ -237,17 +256,20 @@ defmodule SsmWeb.HostList do
       "login" => &SsmWeb.TableSort.string(&1.username),
       "jump" => &SsmWeb.TableSort.string(&1.jump_via && assigns.host_names[&1.jump_via]),
       "access" => &Map.get(assigns.auth_counts, &1.id, 0),
-      "status" => &status_rank(statuses[&1.id]),
+      "status" => &status_rank(statuses[&1.id], assigns.statuses[&1.id]),
       "differences" => &(-(diff_count(assigns.statuses[&1.id]) || -1))
     }
   end
 
-  defp status_rank(status) do
+  # what needs attention first: connection errors, then key differences
+  # (most first), hosts never checked, hosts in sync, disabled hosts
+  defp status_rank(connection, keys) do
     cond do
-      HostStatus.reachable?(status) -> 0
-      HostStatus.error?(status) -> 1
-      status == :unchecked -> 2
-      true -> 3
+      HostStatus.error?(connection) -> {0, 0}
+      match?({:drift, _, _}, keys) -> {1, -diff_count(keys)}
+      connection == :disabled -> {4, 0}
+      keys == :synced -> {3, 0}
+      true -> {2, 0}
     end
   end
 
@@ -262,11 +284,10 @@ defmodule SsmWeb.HostList do
     end
   end
 
-  defp filter_options(assigns) do
-    counts = Enum.frequencies_by(assigns.hosts, &result_kind(&1, assigns))
-
+  # counted within the search and the status filter, like the rows they list
+  defp filter_options(%{result_counts: %{total: total, kinds: counts}}) do
     Enum.map(@result_filters, fn
-      {"all", label} -> {"#{label} (#{length(assigns.hosts)})", "all"}
+      {"all", label} -> {"#{label} (#{total})", "all"}
       {value, label} -> {"#{label} (#{counts[String.to_existing_atom(value)] || 0})", value}
     end)
   end
@@ -279,16 +300,26 @@ defmodule SsmWeb.HostList do
   defp diff_count(:synced), do: 0
   defp diff_count(_status), do: nil
 
+  attr :status, :any, required: true
+  attr :title, :string, default: nil
+
   defp status_badge(assigns) do
     ~H"""
     <span :if={@status == :loading} class="inline-flex items-center gap-2 text-xs" role="status">
       <span class="skeleton h-3 w-6" aria-hidden="true"></span> Checking…
     </span>
-    <span :if={@status != :loading} class={["badge badge-sm", StatusText.class(@status)]}>{StatusText.label(
-      @status
-    )}</span>
+    <span
+      :if={@status != :loading}
+      class={["badge badge-sm", StatusText.class(@status)]}
+      title={@title}
+    >{StatusText.label(@status)}</span>
     """
   end
+
+  # The connection badge only when it says more than the key status: a
+  # connection test whose answer differs from the last key check.
+  defp connection_news?(keys, connection),
+    do: StatusText.connection(keys) != StatusText.connection(connection)
 
   # what the filters read: the revocation-pending marks
   # (`Revocations.pending/1`), the stored key checks and the rated login
@@ -992,17 +1023,25 @@ defmodule SsmWeb.HostList do
           <.filter_buttons filters={@extra_filters} selected={@filter} counts={@counts} />
         </div>
       </details>
+      <span id="hosts-count" class="text-sm opacity-70 lg:ml-auto" role="status">
+        {length(@rows)} of {@host_count} {if @host_count == 1, do: "host", else: "hosts"}
+      </span>
       <.link
         :if={@q || @result != "all" || @filter != @default_filter}
-        class="link text-sm lg:ml-auto"
-        patch={~p"/hosts"}
+        id="clear-host-filters"
+        class="link text-sm"
+        patch={if @view == "cards", do: ~p"/hosts?view=cards", else: ~p"/hosts"}
       >Clear filters</.link>
     </div>
 
-    <div :if={auth_count(assigns) > 0} id="key-not-accepted" class="alert alert-warning text-sm">
+    <div
+      :if={auth_count(assigns) > 0 && @result != "auth"}
+      id="key-not-accepted"
+      class="alert alert-warning alert-soft py-2 text-sm"
+    >
       <.icon name="hero-key" class="size-4" />
       <span>{auth_count(assigns)} {if auth_count(assigns) == 1, do: "host", else: "hosts"} rejected SSM’s key at the last check.</span>
-      <.link patch={~p"/hosts?filter=auth"} class="btn btn-ghost btn-sm">Show hosts</.link>
+      <.link patch={~p"/hosts?result=auth"} class="btn btn-ghost btn-sm">Show hosts</.link>
     </div>
     <div :if={@checking > 0 && @rows == []} class="grid gap-3" aria-hidden="true">
       <div :for={_ <- 1..min(@checking, 4)} class="skeleton h-12 w-full"></div>
@@ -1110,35 +1149,36 @@ defmodule SsmWeb.HostList do
           <.posture_badge host={host} rated={@postures[host.id]} />
           <span :if={host.disabled} class="opacity-60">—</span>
         </:col>
-        <:col :let={host} label="Key status" sort="differences">
+        <:col :let={host} label="Status" sort="status">
           <div id={"diff-row-#{host.id}"}>
-            <.status_badge status={@statuses[host.id]} />
-            <span :if={diff_count(@statuses[host.id])} class="sr-only">{diff_count(@statuses[host.id])} difference(s)</span>
+            <div class="flex flex-wrap items-center gap-1">
+              <.status_badge status={@statuses[host.id]} title={status_title(@statuses[host.id])} />
+              <span :if={diff_count(@statuses[host.id])} class="sr-only">{diff_count(
+                @statuses[host.id]
+              )} difference(s)</span>
+              <.link
+                :if={connection_news?(@statuses[host.id], @connections[host.id])}
+                id={"conn-#{host.id}"}
+                navigate={host_path(host.id)}
+                class={["badge badge-sm", StatusText.connection_class(@connections[host.id])]}
+                title={"Connection test: " <> status_title(@connections[host.id])}
+                aria-label={"Connection test: " <> status_title(@connections[host.id])}
+              >
+                {StatusText.connection(@connections[host.id])}
+              </.link>
+              <.revocation_badge host={host} pending={@pending_revocations[host.id]} />
+            </div>
             <p
-              :if={not host.disabled && @statuses[host.id] != :loading && @checks[host.id]}
-              class="text-xs opacity-70"
+              :if={
+                not host.disabled && @statuses[host.id] != :loading &&
+                  (@tested_at[host.id] || @checks[host.id])
+              }
+              id={"checked-#{host.id}"}
+              class="text-xs opacity-60"
             >
-              {checked_label(host.id, %{}, @checks)}
+              {checked_label(host.id, @tested_at, @checks)}
             </p>
           </div>
-        </:col>
-        <:col :let={host} label="Connection" sort="status">
-          <.link
-            navigate={host_path(host.id)}
-            class={["badge badge-sm", StatusText.connection_class(@connections[host.id])]}
-            title={status_title(@connections[host.id])}
-            aria-label={status_title(@connections[host.id])}
-          >
-            {StatusText.connection(@connections[host.id])}
-          </.link>
-          <.revocation_badge host={host} pending={@pending_revocations[host.id]} />
-          <p
-            :if={@tested_at[host.id] && !host.disabled}
-            id={"checked-#{host.id}"}
-            class="text-xs opacity-60"
-          >
-            {checked_label(host.id, @tested_at, @checks)}
-          </p>
         </:col>
         <:action :let={host}>
           <.host_actions

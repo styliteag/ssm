@@ -583,7 +583,7 @@ defmodule SsmWeb.KeysLive do
 
       <.stats_bar :if={@stats.total > 0} stats={@stats} />
 
-      <div :if={@users != []} class="flex flex-wrap items-end gap-4">
+      <div :if={@users != []} id="keys-toolbar" class="flex flex-wrap items-end gap-x-4 gap-y-2">
         <form id="keys-filter" phx-change="filter" class="w-full sm:w-52">
           <.input
             type="select"
@@ -613,26 +613,29 @@ defmodule SsmWeb.KeysLive do
             phx-debounce="200"
           />
         </form>
+        <div :if={@stats.total > 0} id="type-pills" class="mb-2 flex flex-wrap items-center gap-2">
+          <button
+            :for={{category, label} <- pills(@type_counts, @type_filter)}
+            id={"pill-#{category}"}
+            type="button"
+            class={[
+              "btn btn-xs rounded-full",
+              if(@type_filter == category, do: "btn-primary", else: "btn-ghost")
+            ]}
+            aria-pressed={to_string(@type_filter == category)}
+            phx-click="type-filter"
+            phx-value-type={category}
+          >
+            {label} ({pill_count(@type_counts, category)})
+          </button>
+        </div>
+        <div :if={@key_count > 0} class="mb-2 flex items-center gap-3 sm:ml-auto">
+          <span id="keys-count" class="text-sm opacity-70" role="status">
+            {@key_count} {if @key_count == 1, do: "key", else: "keys"}
+          </span>
+          <.view_toggle id="keys-view" view={@view} />
+        </div>
       </div>
-
-      <div :if={@stats.total > 0} id="type-pills" class="flex flex-wrap gap-2">
-        <button
-          :for={{category, label} <- pills(@type_counts, @type_filter)}
-          id={"pill-#{category}"}
-          type="button"
-          class={[
-            "btn btn-xs rounded-full",
-            if(@type_filter == category, do: "btn-primary", else: "btn-ghost")
-          ]}
-          aria-pressed={to_string(@type_filter == category)}
-          phx-click="type-filter"
-          phx-value-type={category}
-        >
-          {label} ({pill_count(@type_counts, category)})
-        </button>
-      </div>
-
-      <.view_toggle :if={@key_count > 0} id="keys-view" view={@view} />
 
       <.empty_state :if={@key_count == 0} id="keys-empty" icon="hero-key">
         <%= cond do %>
@@ -693,13 +696,6 @@ defmodule SsmWeb.KeysLive do
         </li>
       </ul>
 
-      <div :if={@key_count > @page_size} class="flex items-center gap-3 text-sm">
-        <span id="keys-position" class="opacity-70">{@shown_count} of {@key_count}</span>
-        <.button :if={@shown_count < @key_count} id="keys-more" phx-click="load_more">
-          Show {min(@page_size, @key_count - @shown_count)} more
-        </.button>
-      </div>
-
       <div :if={@view == "list" and @key_count > 0} class="overflow-x-auto">
         <.table id="keys" rows={@streams.keys} sort={@sort}>
           <:col :let={{_id, key}} label="User" sort="user">
@@ -726,6 +722,13 @@ defmodule SsmWeb.KeysLive do
             <.key_actions key={key} />
           </:action>
         </.table>
+      </div>
+
+      <div :if={@key_count > @page_size} class="flex items-center gap-3 text-sm">
+        <span id="keys-position" class="opacity-70">{@shown_count} of {@key_count}</span>
+        <.button :if={@shown_count < @key_count} id="keys-more" phx-click="load_more">
+          Show {min(@page_size, @key_count - @shown_count)} more
+        </.button>
       </div>
 
       <.modal :if={@viewing} id="key-view-modal" on_cancel={JS.push("cancel")}>

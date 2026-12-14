@@ -55,6 +55,38 @@ document.addEventListener("keydown", event => {
   }
 })
 
+// Long tables keep their column headers in view while the window scrolls.
+// The wrapper scrolls sideways (overflow-x), so CSS sticky cannot reach the
+// window: the head is moved down by the distance the table has scrolled out
+// of view, never past its last rows.
+const StickyHead = {
+  mounted() {
+    this.frame = null
+    this.schedule = () => {
+      if (this.frame) return
+      this.frame = requestAnimationFrame(() => { this.frame = null; this.place() })
+    }
+    window.addEventListener("scroll", this.schedule, {passive: true})
+    window.addEventListener("resize", this.schedule)
+    this.place()
+  },
+  updated() { this.place() },
+  destroyed() {
+    window.removeEventListener("scroll", this.schedule)
+    window.removeEventListener("resize", this.schedule)
+    if (this.frame) cancelAnimationFrame(this.frame)
+  },
+  place() {
+    const head = this.el.tHead
+    if (!head) return
+    const rect = this.el.getBoundingClientRect()
+    const room = rect.height - head.offsetHeight - (this.el.tBodies[0]?.rows[0]?.offsetHeight || 0)
+    const offset = Math.round(Math.max(0, Math.min(-rect.top, room)))
+    head.style.transform = offset > 0 ? `translateY(${offset}px)` : ""
+    this.el.toggleAttribute("data-stuck", offset > 0)
+  },
+}
+
 // Copy-to-clipboard: <button phx-hook="CopyToClipboard" data-copy="...">.
 // Sets data-copied for ~1.5s so markup can swap icon/label via CSS or :if.
 const CopyToClipboard = {
@@ -366,7 +398,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // heartbeat would race the proxy's timer (../dashboard 4.0.8).
   heartbeatIntervalMs: 20000,
   params: {_csrf_token: csrfToken, tz: timeZone},
-  hooks: {...colocatedHooks, Sidebar, CopyToClipboard, SelectSearch, Combobox, MatrixTitles},
+  hooks: {...colocatedHooks, Sidebar, CopyToClipboard, SelectSearch, Combobox, MatrixTitles, StickyHead},
 })
 
 // Show progress bar on live navigation and form submits
@@ -431,6 +463,33 @@ window.addEventListener("phx:page-loading-stop", ({detail}) => {
     return
   }
   try { sessionStorage.setItem(key, location.search) } catch (_e) { /* private mode */ }
+})
+
+// Scroll position: leaving a page by a link (a host from the Hosts list) keeps
+// where the list was; coming back by a link ("Back to all hosts", the sidebar)
+// returns there once the remembered query is back. History back/forward is
+// LiveView's own restore and is left alone. Kept for 30 minutes per tab.
+const SCROLL_KEY = path => `ssm:scroll:${path}`
+let arrivedByLink = false
+let pendingScroll = null
+window.addEventListener("phx:page-loading-start", ({detail}) => {
+  if (detail.kind !== "redirect") return
+  arrivedByLink = true
+  const entry = {search: location.search, y: Math.round(window.scrollY), at: Date.now()}
+  try { sessionStorage.setItem(SCROLL_KEY(location.pathname), JSON.stringify(entry)) } catch (_e) { /* private mode */ }
+})
+window.addEventListener("phx:page-loading-stop", ({detail}) => {
+  if (detail.kind === "initial" && arrivedByLink) {
+    arrivedByLink = false
+    let saved = null
+    try { saved = JSON.parse(sessionStorage.getItem(SCROLL_KEY(location.pathname)) || "null") } catch (_e) { return }
+    pendingScroll = saved && saved.y > 0 && Date.now() - saved.at < 30 * 60 * 1000 ? saved : null
+  }
+  if (!pendingScroll || !["initial", "patch"].includes(detail.kind)) return
+  if (location.search !== pendingScroll.search) return
+  const y = pendingScroll.y
+  pendingScroll = null
+  requestAnimationFrame(() => window.scrollTo(0, y))
 })
 
 // expose liveSocket on window for web console debug logs and latency simulation:

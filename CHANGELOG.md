@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A host's page says before a Sync how many key lines it adds and removes, marks each such line,
+  and can show only the lines that change. Its header shows the SSH login, host key state and
+  comment.
+- "Add access" on an SSH user's page opens the access form with that user already chosen.
+- Long tables keep their column headers in view while scrolling. Going back from a host to the
+  Hosts list (or another list) returns to the same place in the list.
+
+### Changed
+
+- Hosts: one Status column replaces "Key status" and "Connection", which repeated each other;
+  a connection test is shown there only when it tells something new. Sorting by Status puts
+  connection errors and hosts that need a sync first.
+- Hosts: every filter count now counts what that filter would list with the current search and
+  key result applied, and the list shows how many hosts it lists. "Unreachable" is now
+  "Connection errors" (it includes refused keys and changed host keys); "Unreachable / timeout"
+  matches the dashboard's Unreachable count. "Clear filters" keeps the card view.
+- A host's page names a failed read once instead of once per login, and no longer says "No keys
+  expected or present" for a login it could not read.
+- SSH users and SSH keys show their result count next to the view switch and "Show more" below
+  the list; row actions in SSH users stay aligned. Searchable pickers match the height of the
+  other fields.
+
 ## [4.22.2] - 2026-12-14
 
 ### Changed

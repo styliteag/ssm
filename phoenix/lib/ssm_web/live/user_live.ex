@@ -46,6 +46,8 @@ defmodule SsmWeb.UserLive do
       page_title: user.username,
       user: user,
       editable: socket.assigns.current_user.role != "viewer" and Users.writable?(scope, user),
+      # access is chosen on the Access page, which checks scope and role again
+      can_grant: socket.assigns.current_user.role != "viewer",
       keys: Users.list_keys(user_id: user.id),
       auths: Enum.sort_by(auths, &{&1.host.name, &1.login}),
       checks: checks,
@@ -357,19 +359,32 @@ defmodule SsmWeb.UserLive do
         </section>
 
         <section class="space-y-2">
-          <h2 class="font-semibold">Access ({length(@auths)})</h2>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="font-semibold">Access ({length(@auths)})</h2>
+            <.link
+              :if={@can_grant and @user.kind != "ca"}
+              id="user-add-access"
+              navigate={~p"/access?user_id=#{@user.id}&new=1"}
+              class="btn btn-sm ml-auto"
+            >
+              <.icon name="hero-plus" class="size-4" /> Add access
+            </.link>
+            <.link
+              :if={@auths != []}
+              navigate={~p"/access?user_id=#{@user.id}"}
+              class="btn btn-ghost btn-sm"
+            >
+              Open in Access
+            </.link>
+          </div>
           <p :if={@auths == []} id="user-access-empty" class="text-sm opacity-70">
             No access on hosts you can see.
-            <.link
-              :if={@editable}
-              navigate={~p"/access"}
-              class="link"
-            >
-              Give access on the Access page.
-            </.link>
+            <span :if={@can_grant and @user.kind != "ca"}>
+              Use “Add access” to choose a host and login.
+            </span>
           </p>
           <div :if={@auths != []} class="overflow-x-auto">
-            <table id="user-access" class="table table-sm">
+            <table id="user-access" class="table table-sm" phx-hook="StickyHead">
               <thead>
                 <tr>
                   <th>Host</th>

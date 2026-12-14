@@ -36,6 +36,19 @@ defmodule SsmWeb.UserLiveTest do
     assert {entry.action, entry.actor_username} == {"create", "admin"}
   end
 
+  test "Add access opens the access form with this user already chosen", %{conn: conn} do
+    user = user_fixture(%{username: "wim"})
+    {:ok, view, _html} = live(conn, ~p"/users/#{user.id}")
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element("#user-add-access") |> render_click()
+
+    assert to == "/access?user_id=#{user.id}&new=1"
+
+    {:ok, access, _html} = live(conn, to)
+    assert has_element?(access, "#authorization-form option[selected][value='#{user.id}']")
+  end
+
   test "an invalid paste shows why and adds nothing", %{conn: conn} do
     user = user_fixture()
     {:ok, view, _html} = live(conn, ~p"/users/#{user.id}")
