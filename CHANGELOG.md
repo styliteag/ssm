@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.1] - 2026-12-14
+
 ### Fixed
 
 - The repository's security scan passes again: it had flagged the login security code's labels
