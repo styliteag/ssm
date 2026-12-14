@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Host page, Login security: "Acknowledge all" acknowledges every open finding of the host with one comment (operators and admins). Each finding is still recorded and audited on its own; findings acknowledged before keep their comment.
+
 ## [4.22.4] - 2026-12-14
 
 ### Fixed

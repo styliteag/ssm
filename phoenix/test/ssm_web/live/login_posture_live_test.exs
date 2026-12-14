@@ -182,12 +182,31 @@ defmodule SsmWeb.LoginPostureLiveTest do
     assert has_element?(lv, "#posture-deploy-sudo[data-acked=false]")
   end
 
+  test "an operator acknowledges every open finding of a host at once",
+       %{conn: conn, provider: p, host: host} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+
+    lv |> element("#login-posture-ack-all") |> render_click()
+    assert has_element?(lv, "#posture-ack-modal", "Acknowledge all findings")
+    lv |> form("#posture-ack-form", ack: %{comment: "lab host"}) |> render_submit()
+
+    refute has_element?(lv, "#posture-ack-modal")
+    refute has_element?(lv, "#login-posture-ack-all")
+    refute has_element?(lv, "#login-posture [data-acked=false][data-level=critical]")
+    assert has_element?(lv, "#posture-deploy-sudo-ack", "lab host")
+    assert has_element?(lv, "#posture-deploy-ssh-ack", "lab host")
+  end
+
   test "a viewer cannot acknowledge", %{conn: conn, provider: p, host: host} do
     {:ok, _} = Ssm.Posture.check_host(host.id)
     {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}")
     refute has_element?(lv, "#posture-deploy-sudo-ack-open")
 
     render_hook(lv, "posture-ack-open", %{"login" => "deploy", "check" => "sudo"})
+    render_hook(lv, "posture-ack-save", %{"ack" => %{"comment" => "x"}})
+    refute has_element?(lv, "#login-posture-ack-all")
+    render_hook(lv, "posture-ack-all-open", %{})
     render_hook(lv, "posture-ack-save", %{"ack" => %{"comment" => "x"}})
     assert Ssm.Posture.acks(host.id) == %{}
   end

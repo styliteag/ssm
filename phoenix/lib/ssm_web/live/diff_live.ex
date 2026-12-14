@@ -97,6 +97,20 @@ defmodule SsmWeb.DiffLive do
     %{row: row, rated: Ssm.Posture.rated(row)}
   end
 
+  defp save_ack(scope, host_id, _login, "all", comment, actor) do
+    with {:ok, count} <- Ssm.Posture.ack_all(scope, host_id, comment, actor) do
+      {:ok,
+       "Acknowledged #{count} #{if count == 1, do: "finding", else: "findings"}: " <>
+         "each counts again when it changes."}
+    end
+  end
+
+  defp save_ack(scope, host_id, login, check, comment, actor) do
+    with {:ok, _ack} <- Ssm.Posture.ack(scope, host_id, login, check, comment, actor) do
+      {:ok, "Acknowledged: it no longer counts until the finding changes."}
+    end
+  end
+
   defp ack_error(:no_finding), do: "Nothing to acknowledge: the finding is gone."
   defp ack_error(_not_found), do: "This finding no longer exists. Check the host again."
 
@@ -711,6 +725,12 @@ defmodule SsmWeb.DiffLive do
     {:noreply, assign(socket, :posture_ack, %{login: login, check: check, form: form})}
   end
 
+  # one comment for every open finding of the host (Ssm.Posture.ack_all/4)
+  def handle_event("posture-ack-all-open", _params, socket) do
+    form = to_form(%{"comment" => ""}, as: :ack)
+    {:noreply, assign(socket, :posture_ack, %{login: nil, check: "all", form: form})}
+  end
+
   def handle_event("posture-ack-cancel", _params, socket),
     do: {:noreply, assign(socket, :posture_ack, nil)}
 
@@ -720,12 +740,12 @@ defmodule SsmWeb.DiffLive do
       user = socket.assigns.current_user
       scope = Ssm.Scope.of(user)
 
-      case Ssm.Posture.ack(scope, id, login, check, comment, user.actor) do
-        {:ok, _ack} ->
+      case save_ack(scope, id, login, check, comment, user.actor) do
+        {:ok, message} ->
           {:noreply,
            socket
            |> assign(posture_ack: nil, posture: posture_of(socket, id))
-           |> put_flash(:info, "Acknowledged: it no longer counts until the finding changes.")}
+           |> put_flash(:info, message)}
 
         {:error, %Ecto.Changeset{} = changeset} ->
           form = to_form(changeset |> Map.put(:action, :insert), as: :ack)

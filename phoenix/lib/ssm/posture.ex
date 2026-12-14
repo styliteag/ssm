@@ -142,6 +142,48 @@ defmodule Ssm.Posture do
 
   def ack(_scope, _host_id, _login, _check, _comment, _actor), do: {:error, :not_found}
 
+  @doc """
+  Acknowledge every open finding of a host in `scope` with one comment, all
+  or none (one transaction). Each finding is stored and audited as by
+  `ack/6`; findings acknowledged before keep their own comment. `{:ok,
+  count}`, `{:error, :not_found}` (host out of scope or never read),
+  `{:error, :no_finding}` (nothing open) or `{:error, changeset}`.
+  """
+  @spec ack_all(Ssm.Scope.t(), integer(), String.t(), String.t()) ::
+          {:ok, pos_integer()} | {:error, :not_found | :no_finding | Ecto.Changeset.t()}
+  def ack_all(%Ssm.Scope{} = scope, host_id, comment, actor) do
+    with {:ok, host} <- Ssm.Scope.fetch_host(scope, host_id),
+         {:ok, findings} <- open_findings(scope, host.id) do
+      Repo.transaction(fn ->
+        Enum.each(findings, fn {login, check} ->
+          case ack(scope, host.id, login, check, comment, actor) do
+            {:ok, _ack} -> :ok
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+
+        length(findings)
+      end)
+    end
+  end
+
+  # `{login, check}` of every finding nobody acknowledged
+  defp open_findings(scope, host_id) do
+    case rated(get(scope, host_id)) do
+      nil ->
+        {:error, :not_found}
+
+      %{accounts: accounts} ->
+        findings =
+          for account <- accounts,
+              check <- ["ssh", "su", "sudo"],
+              Rating.open?(Map.fetch!(account, String.to_existing_atom(check))),
+              do: {account.login, check}
+
+        if findings == [], do: {:error, :no_finding}, else: {:ok, findings}
+    end
+  end
+
   defp current_cell(scope, host_id, login, check) do
     with %{accounts: accounts} <- rated(get(scope, host_id)),
          %{} = account <- Enum.find(accounts, &(&1.login == login)) do

@@ -298,8 +298,9 @@ check runs it after each key check that reached the host. UI: diff page section
 time) under Hosts → Tools for enabled hosts in the filtered list or all enabled hosts in scope. Not in `/api/v2`, the checkmk export or the
 access matrix. Acknowledgements (`Ssm.Posture.Ack`, table `posture_acks`, unique host+login+check
 `ssh|su|sudo`, `ON DELETE CASCADE`): `Posture.ack/6` (scoped, comment required, stores the cell's
-text as `finding`) and `unack/5`, audited `posture_ack|posture_unack`; events
-`posture-ack-open|save|cancel`, `posture-unack` (not for viewers). `Rating.rate/2` marks a cell `ack`
+text as `finding`), `ack_all/4` (every open finding of a host with one comment, one transaction,
+each audited as by `ack/6`) and `unack/5`, audited `posture_ack|posture_unack`; events
+`posture-ack-open|save|cancel`, `posture-ack-all-open`, `posture-unack` (not for viewers). `Rating.rate/2` marks a cell `ack`
 only while its text equals `finding` (else `stale_ack`); acknowledged cells count for neither
 `worst` nor `flags`. `Posture.rated_all/1` rates all hosts of a scope with their acknowledgements
 (hosts list, dashboard). Simulated in `test/ssm/ssh/script_login_posture_test.exs`; not run on a real host yet.

@@ -9,7 +9,9 @@ defmodule SsmWeb.LoginPosture do
   again (operators and admins; viewers see the stored result).
 
   A finding can be acknowledged with a comment (`posture-ack-open|save|
-  cancel`, `Ssm.Posture.ack/6`) and withdrawn (`posture-unack`): it stays in
+  cancel`, `Ssm.Posture.ack/6`), all open findings of the host at once with
+  one comment ("Acknowledge all", `posture-ack-all-open`,
+  `Ssm.Posture.ack_all/4`), and withdrawn (`posture-unack`): it stays in
   the table, dimmed with who, when and why, and no longer counts for the
   host's headline, the hosts list or the dashboard, until the finding
   changes.
@@ -37,9 +39,17 @@ defmodule SsmWeb.LoginPosture do
         else: {[], []}
 
     acked = Enum.count(flagged, &acked_any?/1)
+    open = Enum.count(Enum.flat_map(flagged, &cells/1), &Rating.open?/1)
 
     assigns =
-      assign(assigns, row: row, rated: rated, flagged: flagged, clean: clean, acked: acked)
+      assign(assigns,
+        row: row,
+        rated: rated,
+        flagged: flagged,
+        clean: clean,
+        acked: acked,
+        open: open
+      )
 
     ~H"""
     <section id="login-posture" class="card bg-base-200">
@@ -67,15 +77,22 @@ defmodule SsmWeb.LoginPosture do
               </span>
             </p>
           </div>
-          <.button
-            :if={@can_check}
-            id="login-posture-check"
-            phx-click="posture-check"
-            disabled={@checking}
-          >
-            <.icon name="hero-arrow-path" class={["size-4", @checking && "animate-spin"]} />
-            {if @checking, do: "Checking…", else: "Check login security"}
-          </.button>
+          <div :if={@can_check} class="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              :if={@open > 0}
+              id="login-posture-ack-all"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              phx-click="posture-ack-all-open"
+              title="Acknowledge every open finding of this host with one comment"
+            >
+              <.icon name="hero-check" class="size-4" /> Acknowledge all ({@open})
+            </button>
+            <.button id="login-posture-check" phx-click="posture-check" disabled={@checking}>
+              <.icon name="hero-arrow-path" class={["size-4", @checking && "animate-spin"]} />
+              {if @checking, do: "Checking…", else: "Check login security"}
+            </.button>
+          </div>
         </div>
 
         <p :if={@row && @row.error} id="login-posture-error" class="text-sm text-error">
@@ -128,13 +145,20 @@ defmodule SsmWeb.LoginPosture do
       </div>
 
       <.modal :if={@ack} id="posture-ack-modal" on_cancel={JS.push("posture-ack-cancel")}>
-        <:title>Acknowledge finding</:title>
-        <p class="text-sm">
+        <:title>
+          {if @ack.check == "all", do: "Acknowledge all findings", else: "Acknowledge finding"}
+        </:title>
+        <p :if={@ack.check != "all"} class="text-sm">
           <span class="font-mono">{@ack.login}</span> · {check_label(@ack.check)}
         </p>
+        <p :if={@ack.check == "all"} class="text-sm">
+          {@open} open {if @open == 1, do: "finding", else: "findings"} on this host get this
+          comment. Findings acknowledged before keep theirs.
+        </p>
         <p class="text-xs opacity-70">
-          The finding stays visible, marked as acknowledged, and no longer counts for this host.
-          If the host's answer changes, it counts again. Nothing changes on the host.
+          {if @ack.check == "all", do: "Each finding", else: "The finding"} stays visible, marked
+          as acknowledged, and no longer counts for this host. If the host's answer changes, it
+          counts again. Nothing changes on the host.
         </p>
         <.form for={@ack.form} id="posture-ack-form" phx-submit="posture-ack-save" class="space-y-3">
           <.input

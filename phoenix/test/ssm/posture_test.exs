@@ -146,5 +146,32 @@ defmodule Ssm.PostureTest do
       assert {:error, :not_found} = Posture.ack(other, host.id, "wim", "su", "ok", "op")
       assert {:error, :not_found} = Posture.unack(scope, host.id, "wim", "su", "admin")
     end
+
+    test "acknowledge all: every open finding with one comment, each audited", %{host: host} do
+      scope = Ssm.Scope.global()
+      {:ok, _} = Posture.ack(scope, host.id, "wim", "su", "earlier", "admin")
+      open = for a <- rated(host).accounts, c <- [a.ssh, a.su, a.sudo], open?(c), do: c
+
+      # a blank comment stores nothing
+      assert {:error, %Ecto.Changeset{}} = Posture.ack_all(scope, host.id, " ", "admin")
+      assert map_size(Posture.acks(host.id)) == 1
+
+      entries = length(Ssm.Activity.list())
+      assert {:ok, count} = Posture.ack_all(scope, host.id, "lab hosts", "admin")
+      assert count == length(open) and count > 0
+      assert length(Ssm.Activity.list()) == entries + count
+
+      rated = rated(host)
+      assert rated.flags == []
+      refute Enum.any?(rated.accounts, fn a -> Enum.any?([a.ssh, a.su, a.sudo], &open?/1) end)
+      # an earlier acknowledgement keeps its own comment
+      assert Posture.acks(host.id)[{"wim", "su"}].comment == "earlier"
+
+      assert {:error, :no_finding} = Posture.ack_all(scope, host.id, "again", "admin")
+      other = %Ssm.Scope{customers: ["nobody"], groups: :all}
+      assert {:error, :not_found} = Posture.ack_all(other, host.id, "x", "op")
+    end
+
+    defp open?(cell), do: Ssm.Posture.Rating.open?(cell)
   end
 end
