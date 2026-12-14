@@ -468,6 +468,29 @@ select.picker-list option:checked {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
+/* The matrix is a dense grid: the roomy padding of ordinary tables
+   (`.table :is(th,td)` and `.app-shell .table :is(th,td)` below) would
+   double every row and column. */
+.table.matrix-table :is(th, td),
+.app-shell .table.matrix-table :is(th, td) {
+  padding: .1875rem .375rem;
+}
+.table.matrix-table tbody td:not(.sticky) {
+  padding: .0625rem;
+}
+.table.matrix-table thead th:not(.sticky.left-0) {
+  padding: .25rem .125rem;
+  font-size: .75rem;
+  line-height: 1rem;
+}
+.matrix-table .mx,
+.matrix-table .mx-n,
+.matrix-table td > .btn-square {
+  height: 1.25rem;
+  min-width: 1.25rem;
+  width: auto;
+  min-height: 0;
+}
 
 /* Surfaces follow the selected design; use a lighter sheet in daylight. */
 .app-shell {
@@ -926,7 +949,10 @@ select.picker-list option:checked {
 
 /* Long tables: StickyHead (app.js) moves the head down while the window
    scrolls; give it an opaque background and a shadow while it floats. */
-.table thead { position: relative; z-index: 3; }
+/* Only tables with the hook: elsewhere (the access matrix) the head cells are
+   sticky themselves, and a stacking context on thead would put them under
+   the sticky row headers. */
+.table[phx-hook="StickyHead"] thead { position: relative; z-index: 3; }
 .table[data-stuck] thead {
   background: color-mix(in oklab, var(--sheet, var(--color-base-100)), var(--color-base-content) 4%);
   box-shadow: 0 1px 0 var(--line), 0 8px 12px -10px rgb(0 0 0 / .45);

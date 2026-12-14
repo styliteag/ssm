@@ -80,7 +80,7 @@ defmodule SsmWeb.PrincipalMatrixComponents do
         </p>
 
         <div class="max-h-[75vh] overflow-auto rounded-box border border-base-300">
-          <table class="table table-xs w-auto border-collapse">
+          <table class="table table-xs matrix-table w-auto border-collapse">
             <thead>
               <tr>
                 <AccessMatrixComponents.corner_search

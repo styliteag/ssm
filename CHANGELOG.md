@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Access matrix: rows scrolled over the column headers on the left (4.22.3 regression from the sticky table headers).
+
+### Changed
+
+- Access matrix and principals matrix: cells are about half as wide and tall, so far more hosts and users fit on screen.
+
 ## [4.22.3] - 2026-12-14
 
 ### Added

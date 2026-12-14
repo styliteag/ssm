@@ -99,7 +99,7 @@ defmodule SsmWeb.AccessMatrixComponents do
           phx-hook="MatrixTitles"
           data-login={@matrix.mode == :login && @login}
         >
-          <table class="table table-xs w-auto border-collapse">
+          <table class="table table-xs matrix-table w-auto border-collapse">
             <thead>
               <tr>
                 <.corner_search
