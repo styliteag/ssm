@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.8] - 2026-12-14
+
 ### Added
 
 - Login security: the sshd line shows UsePAM, and for a root with a password a hint says whether `passwd -l root` keeps root's SSH key login (UsePAM yes) or blocks it too (UsePAM no: sshd then refuses every login of a locked account).
