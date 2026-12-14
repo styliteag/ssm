@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.21.0] - 2026-12-14
+
 ### Added
 
 - Login security per host, read only: for every account with a login shell (plus the logins ssm
