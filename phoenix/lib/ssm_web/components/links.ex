@@ -157,9 +157,11 @@ defmodule SsmWeb.Links do
           value={@q}
           placeholder={@placeholder}
           aria-label={@placeholder}
+          aria-keyshortcuts="/"
           phx-debounce="250"
           autocomplete="off"
         />
+        <kbd class="kbd kbd-xs hidden lg:inline-flex">/</kbd>
       </label>
       <select
         :for={{name, current, options} <- @filters}

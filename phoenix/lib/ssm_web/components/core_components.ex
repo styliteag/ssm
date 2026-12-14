@@ -395,6 +395,7 @@ defmodule SsmWeb.CoreComponents do
           id={@id}
           value={Phoenix.HTML.Form.normalize_value(@type, @value)}
           aria-invalid={@errors != [] && "true"}
+          aria-describedby={@errors != [] && @id && "#{@id}-errors"}
           class={[
             @class || "w-full input",
             @errors != [] && (@error_class || "input-error")
@@ -402,7 +403,9 @@ defmodule SsmWeb.CoreComponents do
           {@rest}
         />
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <div :if={@errors != []} id={@id && "#{@id}-errors"}>
+        <.error :for={msg <- @errors}>{msg}</.error>
+      </div>
     </div>
     """
   end
@@ -508,13 +511,14 @@ defmodule SsmWeb.CoreComponents do
   hide everything).
   """
   attr :id, :string, default: nil
+  attr :icon, :string, default: "hero-inbox"
   slot :inner_block, required: true
   slot :action
 
   def empty_state(assigns) do
     ~H"""
     <div id={@id} class="empty-state">
-      <.icon name="hero-inbox" class="mb-3 size-8 text-primary" />
+      <.icon name={@icon} class="mb-3 size-8 text-primary" />
       <p class="opacity-70">{render_slot(@inner_block)}</p>
       <div :if={@action != []} class="mt-3 flex flex-wrap justify-center gap-2">
         {render_slot(@action)}
@@ -630,7 +634,9 @@ defmodule SsmWeb.CoreComponents do
             <span :if={!col[:sort]}>{col[:label]}</span>
           </th>
           <th :if={@action != []}>
-            <span class="sr-only">{gettext("Actions")}</span>
+            <span class={if @id == "hosts", do: "sr-only lg:not-sr-only", else: "sr-only"}>{gettext(
+              "Actions"
+            )}</span>
           </th>
         </tr>
       </thead>

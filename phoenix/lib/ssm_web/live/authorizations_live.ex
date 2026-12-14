@@ -1117,7 +1117,13 @@ defmodule SsmWeb.AuthorizationsLive do
             />
           </div>
         </form>
-        <form id="authorizations-search" phx-change="list-search" class="w-full sm:w-72">
+        <form
+          id="authorizations-search"
+          role="search"
+          phx-change="list-search"
+          phx-submit="list-search"
+          class="w-full sm:w-72"
+        >
           <.input
             type="search"
             name="q"
@@ -1129,7 +1135,11 @@ defmodule SsmWeb.AuthorizationsLive do
         </form>
       </div>
 
-      <.empty_state :if={@view == "list" and @authorization_count == 0} id="access-empty">
+      <.empty_state
+        :if={@view == "list" and @authorization_count == 0}
+        id="access-empty"
+        icon="hero-shield-check"
+      >
         <%= cond do %>
           <% @filter_user_id || @filter_host_id || @auth_search != "" -> %>
             No access entries match these filters.

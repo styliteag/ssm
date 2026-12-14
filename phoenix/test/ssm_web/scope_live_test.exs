@@ -167,6 +167,8 @@ defmodule SsmWeb.ScopeLiveTest do
     test "a scoped operator cannot create hosts", %{conn: conn, provider: p} do
       {:ok, lv, html} = live(scoped(conn, p), ~p"/hosts")
       refute html =~ ~s(id="new-host")
+      {:ok, setup, _} = live(scoped(conn, p), ~p"/hosts?new=1")
+      refute has_element?(setup, "#host-form")
       assert render_click(lv, "new", %{}) =~ "outside your scope"
 
       render_submit(lv, "save", %{

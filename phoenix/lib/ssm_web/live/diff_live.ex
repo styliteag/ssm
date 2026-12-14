@@ -144,7 +144,7 @@ defmodule SsmWeb.DiffLive do
 
     concurrency = check_concurrency()
 
-    start_async(socket, :statuses, fn ->
+    start_async(socket, {:statuses, ids}, fn ->
       owners = HostChecks.owners()
 
       ids
@@ -226,12 +226,29 @@ defmodule SsmWeb.DiffLive do
       when name in [:refresh_all, :pin_host_keys, :test_connection],
       do: HostList.handle_async(name, result, socket)
 
-  def handle_async(:statuses, {:ok, _done}, socket) do
-    {:noreply, HostList.refresh_pending(socket)}
-  end
+  # Overlapping row checks must finish independently. If a worker exits
+  # without a result, clear its busy state and offer a retry.
+  def handle_async({:statuses, ids}, result, socket) do
+    pending = Enum.filter(ids, &(socket.assigns.statuses[&1] == :loading))
 
-  def handle_async(:statuses, {:exit, reason}, socket) do
-    {:noreply, put_flash(socket, :error, ErrorText.crashed("The status check", reason))}
+    socket =
+      update(socket, :statuses, fn statuses ->
+        Enum.reduce(pending, statuses, &Map.put(&2, &1, :unchecked))
+      end)
+
+    socket = HostList.refresh_pending(socket)
+
+    case result do
+      {:exit, reason} ->
+        {:noreply, put_flash(socket, :error, ErrorText.crashed("The status check", reason))}
+
+      {:ok, _} when pending != [] ->
+        {:noreply,
+         put_flash(socket, :error, "Some checks did not finish. Check those hosts again.")}
+
+      {:ok, _} ->
+        {:noreply, socket}
+    end
   end
 
   def handle_async(:detail, {:ok, result}, socket) do
@@ -1532,7 +1549,14 @@ defmodule SsmWeb.DiffLive do
             role="alert"
           >
             <.icon name="hero-exclamation-triangle" class="size-4" />
-            Could not read the host's authorized_keys — the list below is incomplete: {@detail.read_error}
+            <span>Could not read the host’s authorized_keys. The list below is incomplete. {@detail.read_error}</span>
+            <button
+              :if={@current_user.role != "viewer"}
+              type="button"
+              class="btn btn-sm"
+              phx-click="refresh"
+              disabled={@detail_loading}
+            >Retry read</button>
           </div>
 
           <div

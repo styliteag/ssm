@@ -77,7 +77,7 @@ defmodule SsmWeb.HostList do
 
   def init(socket) do
     socket
-    |> assign(form: nil, testing_id: nil, pinning: false)
+    |> assign(form: nil, setup_form: false, testing_id: nil, pinning: false)
     |> assign(filter: "active", q: nil, conn_results: %{}, sort: nil, view: "list")
     |> assign(limit: @page_size, page_size: @page_size, shown: [])
     |> assign(:refilter_queued, false)
@@ -92,18 +92,31 @@ defmodule SsmWeb.HostList do
     filter = if params["filter"] in @filters, do: params["filter"], else: default
     result = params["result"] || if(params["filter"] not in @filters, do: params["filter"])
 
-    socket
-    |> assign(
-      filter: filter,
-      default_filter: default,
-      result: if(result in @results, do: result, else: "all"),
-      q: params["q"],
-      view: if(params["view"] == "cards", do: "cards", else: "list"),
-      sort: parse_sort(params["sort"]),
-      limit: @page_size
-    )
-    |> ensure_loaded()
-    |> refilter()
+    socket =
+      socket
+      |> assign(
+        filter: filter,
+        default_filter: default,
+        result: if(result in @results, do: result, else: "all"),
+        q: params["q"],
+        view: if(params["view"] == "cards", do: "cards", else: "list"),
+        sort: parse_sort(params["sort"]),
+        limit: @page_size
+      )
+      |> ensure_loaded()
+      |> refilter()
+
+    cond do
+      params["new"] == "1" && !legacy && socket.assigns.global &&
+          socket.assigns.current_user.role != "viewer" ->
+        socket |> assign(:setup_form, true) |> new_form()
+
+      socket.assigns.setup_form ->
+        assign(socket, setup_form: false, form: nil)
+
+      true ->
+        socket
+    end
   end
 
   @sort_keys ~w(name address login jump access status differences)
@@ -268,7 +281,12 @@ defmodule SsmWeb.HostList do
 
   defp status_badge(assigns) do
     ~H"""
-    <span class={["badge badge-sm", StatusText.class(@status)]}>{StatusText.label(@status)}</span>
+    <span :if={@status == :loading} class="inline-flex items-center gap-2 text-xs" role="status">
+      <span class="skeleton h-3 w-6" aria-hidden="true"></span> Checking…
+    </span>
+    <span :if={@status != :loading} class={["badge badge-sm", StatusText.class(@status)]}>{StatusText.label(
+      @status
+    )}</span>
     """
   end
 
@@ -323,6 +341,14 @@ defmodule SsmWeb.HostList do
     """
   end
 
+  defp new_form(socket) do
+    assign(socket,
+      # connection user root and port 22 — the overwhelmingly common case
+      form: to_form(Hosts.change_host(%Host{}, %{"username" => "root", "port" => "22"})),
+      jump_candidates: Hosts.jump_candidates(scope(socket), nil)
+    )
+  end
+
   ## Events
 
   def handle_event("filter", %{"filter" => filter}, socket) when filter in @filters do
@@ -354,14 +380,10 @@ defmodule SsmWeb.HostList do
   def handle_event("new", _params, %{assigns: %{global: false}} = socket),
     do: {:noreply, put_flash(socket, :error, @outside_scope)}
 
-  def handle_event("new", _params, socket) do
-    {:noreply,
-     assign(socket,
-       # connection user root and port 22 — the overwhelmingly common case
-       form: to_form(Hosts.change_host(%Host{}, %{"username" => "root", "port" => "22"})),
-       jump_candidates: Hosts.jump_candidates(scope(socket), nil)
-     )}
-  end
+  def handle_event("new", _params, socket), do: {:noreply, new_form(socket)}
+
+  def handle_event("cancel", _params, %{assigns: %{setup_form: true}} = socket),
+    do: {:noreply, push_patch(socket, to: ~p"/hosts", replace: true)}
 
   def handle_event("cancel", _params, socket) do
     {:noreply, assign(socket, form: nil)}
@@ -785,7 +807,9 @@ defmodule SsmWeb.HostList do
     assigns =
       assign(assigns,
         drifting: SyncConfirm.drifting_count(assigns.hosts, assigns.statuses),
+        visible_drift: SyncConfirm.drifting_count(assigns.rows, assigns.statuses),
         listed_count: checkable_count(assigns.rows),
+        checking: Enum.count(assigns.statuses, fn {_, status} -> status == :loading end),
         enabled_count: checkable_count(assigns.hosts),
         has_jump: Enum.any?(assigns.hosts, & &1.jump_via),
         quick_filters: @quick_filters,
@@ -797,7 +821,7 @@ defmodule SsmWeb.HostList do
     ~H"""
     <.header>
       Hosts
-      <:subtitle>Check SSH connections, compare keys and sync access changes.</:subtitle>
+      <:subtitle>Compare keys and sync access.</:subtitle>
       <:actions :if={@host_count > 0 && @current_user.role != "viewer"}>
         <details
           id="host-tools"
@@ -867,15 +891,19 @@ defmodule SsmWeb.HostList do
         <.button
           id="recheck-all"
           phx-click="recheck"
-          disabled={@syncing || @enabled_count == 0}
+          disabled={@syncing || @checking > 0 || @enabled_count == 0}
           data-confirm={"Check all #{@enabled_count} hosts? ssm connects to each over SSH and reads its authorized_keys (nothing is written)."}
         >
-          <.icon name="hero-arrow-path" class="size-4" /> Check all keys
+          <.icon
+            name="hero-arrow-path"
+            class={["size-4", @checking > 0 && "motion-safe:animate-spin"]}
+          />
+          {if @checking > 0, do: "Checking keys (#{@checking})", else: "Check all keys"}
         </.button>
         <.button
           id="sync-all"
           phx-click="sync_all"
-          disabled={@syncing or @drifting == 0}
+          disabled={@syncing or @checking > 0 or @drifting == 0}
           title="Sync every enabled host with key differences, including hosts outside the filter"
           data-confirm={SyncConfirm.all(@hosts, @statuses, @checks)}
           data-confirm-type={"sync #{@drifting}"}
@@ -892,7 +920,7 @@ defmodule SsmWeb.HostList do
       </:actions>
     </.header>
 
-    <.empty_state :if={@host_count == 0} id="hosts-empty">
+    <.empty_state :if={@host_count == 0} id="hosts-empty" icon="hero-server">
       <%= if @global && @current_user.role != "viewer" do %>
         Add your first host. You’ll verify its SSH key before connecting.
       <% else %>
@@ -905,17 +933,32 @@ defmodule SsmWeb.HostList do
       </:action>
     </.empty_state>
 
-    <p
-      :if={
-        @drifting > 0 && (@q || @result != "all" || @filter not in ["all", "active"]) &&
-          @current_user.role != "viewer"
-      }
+    <div
+      :if={@listed_count < @enabled_count && @current_user.role != "viewer"}
       id="sync-all-scope"
-      class="text-sm text-warning"
+      class="scope-notice"
     >
-      Sync all includes every host with key differences, even those hidden by filters.
-    </p>
-    <p :if={@refreshing || @posture_all_running || @pinning} role="status" class="text-sm">
+      <.icon name="hero-information-circle" class="size-5 shrink-0" />
+      <span>
+        “Check all keys” reads all {@enabled_count} enabled {if @enabled_count == 1,
+          do: "host",
+          else: "hosts"}.
+        <strong :if={@drifting > @visible_drift}>
+          Sync all includes {@drifting - @visible_drift} {if @drifting - @visible_drift == 1,
+            do: "host",
+            else: "hosts"} outside this filter.
+        </strong>
+      </span>
+    </div>
+    <p
+      :if={@refreshing || @posture_all_running || @pinning || @checking > 0}
+      role="status"
+      class="flex items-center gap-3 text-sm"
+    >
+      <span class="loading loading-spinner loading-sm text-primary" aria-hidden="true"></span>
+      <span :if={@checking > 0}>Waiting for key checks on {@checking} {if @checking == 1,
+        do: "host",
+        else: "hosts"}…</span>
       <span :if={@refreshing}>Testing connections {@refresh_done}/{@refresh_total}</span>
       <span :if={@posture_all_running}>Checking login security {@posture_all_done}/{@posture_all_total}</span>
       <span :if={@pinning}>Pinning host keys…</span>
@@ -924,7 +967,7 @@ defmodule SsmWeb.HostList do
       <.list_search
         id={if @live_action == :diff, do: "diff-search", else: "hosts-search"}
         q={@q}
-        placeholder="Search hosts"
+        placeholder="Search hosts, logins or comments"
       />
       <form id="diff-filter" phx-change="diff-filter">
         <select name="filter" class="select select-sm w-full" aria-label="Filter by key check">
@@ -932,11 +975,6 @@ defmodule SsmWeb.HostList do
         </select>
       </form>
       <.view_toggle id="hosts-view" view={@view} />
-      <.link
-        :if={@q || @result != "all" || @filter != @default_filter}
-        class="link text-sm"
-        patch={~p"/hosts"}
-      >Clear filters</.link>
     </div>
     <div :if={@host_count > 0} id="host-filters">
       <.filter_buttons filters={@quick_filters} selected={@filter} counts={@counts} />
@@ -954,6 +992,11 @@ defmodule SsmWeb.HostList do
           <.filter_buttons filters={@extra_filters} selected={@filter} counts={@counts} />
         </div>
       </details>
+      <.link
+        :if={@q || @result != "all" || @filter != @default_filter}
+        class="link text-sm lg:ml-auto"
+        patch={~p"/hosts"}
+      >Clear filters</.link>
     </div>
 
     <div :if={auth_count(assigns) > 0} id="key-not-accepted" class="alert alert-warning text-sm">
@@ -961,8 +1004,15 @@ defmodule SsmWeb.HostList do
       <span>{auth_count(assigns)} {if auth_count(assigns) == 1, do: "host", else: "hosts"} rejected SSM’s key at the last check.</span>
       <.link patch={~p"/hosts?filter=auth"} class="btn btn-ghost btn-sm">Show hosts</.link>
     </div>
-    <.empty_state :if={@host_count > 0 and @rows == []} id="hosts-no-match">
-      No hosts match this filter.
+    <div :if={@checking > 0 && @rows == []} class="grid gap-3" aria-hidden="true">
+      <div :for={_ <- 1..min(@checking, 4)} class="skeleton h-12 w-full"></div>
+    </div>
+    <.empty_state
+      :if={@host_count > 0 and @rows == [] and @checking == 0}
+      id="hosts-no-match"
+      icon="hero-magnifying-glass"
+    >
+      No hosts match your search and filters.
       <:action><.button patch={~p"/hosts?filter=all"}>Show all hosts</.button></:action>
     </.empty_state>
 
@@ -996,7 +1046,7 @@ defmodule SsmWeb.HostList do
           <.link
             navigate={~p"/access?host_id=#{host.id}"}
             class="link link-hover"
-            title="Access on this host"
+            title={"View access on #{host.name}"}
             aria-label="Access on this host"
           >
             {access_entries(Map.get(@auth_counts, host.id, 0))}
@@ -1038,7 +1088,7 @@ defmodule SsmWeb.HostList do
           <p :if={host.comment} class="text-xs opacity-60">{host.comment}</p>
         </:col>
         <:col :let={host} label="Address" sort="address">
-          {host.address}<span class="whitespace-nowrap">:{host.port}</span>
+          <span title={"#{host.address}:#{host.port}"}>{host.address}:<span class="whitespace-nowrap">{host.port}</span></span>
         </:col>
         <:col :let={host} label="SSH login" sort="login">
           {host.username} <.limited_badge host={host} />
@@ -1050,7 +1100,7 @@ defmodule SsmWeb.HostList do
           <.link
             navigate={~p"/access?host_id=#{host.id}"}
             class="link link-hover tabular-nums"
-            title="Access on this host"
+            title={"View access on #{host.name}"}
             aria-label="Access on this host"
           >
             {Map.get(@auth_counts, host.id, 0)}
@@ -1064,7 +1114,10 @@ defmodule SsmWeb.HostList do
           <div id={"diff-row-#{host.id}"}>
             <.status_badge status={@statuses[host.id]} />
             <span :if={diff_count(@statuses[host.id])} class="sr-only">{diff_count(@statuses[host.id])} difference(s)</span>
-            <p :if={not host.disabled && @checks[host.id]} class="text-xs opacity-70">
+            <p
+              :if={not host.disabled && @statuses[host.id] != :loading && @checks[host.id]}
+              class="text-xs opacity-70"
+            >
               {checked_label(host.id, %{}, @checks)}
             </p>
           </div>

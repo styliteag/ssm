@@ -148,6 +148,13 @@ defmodule SsmWeb.ActivitiesLive do
 
   @impl true
   def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :invalid_range,
+        assigns.from && assigns.to && Date.compare(assigns.from, assigns.to) == :gt
+      )
+
     ~H"""
     <Layouts.app
       flash={@flash}
@@ -160,7 +167,13 @@ defmodule SsmWeb.ActivitiesLive do
         <:subtitle>Audit trail, newest first</:subtitle>
       </.header>
 
-      <form id="activities-filter" phx-change="filter" class="flex flex-wrap items-end gap-3">
+      <form
+        id="activities-filter"
+        role="search"
+        phx-change="filter"
+        phx-submit="filter"
+        class="flex flex-wrap items-end gap-3"
+      >
         <div class="min-w-48 flex-1">
           <.input
             type="search"
@@ -201,7 +214,12 @@ defmodule SsmWeb.ActivitiesLive do
         </div>
       </form>
 
-      <.empty_state :if={@entry_count == 0} id="activity-empty">
+      <div :if={@invalid_range} role="alert" id="activity-date-error" class="scope-notice">
+        <.icon name="hero-calendar-days" class="size-5 shrink-0" />
+        Choose an end date on or after the start date.
+        <.link patch={~p"/activities"} class="link ml-auto">Clear filters</.link>
+      </div>
+      <.empty_state :if={@entry_count == 0 && !@invalid_range} id="activity-empty" icon="hero-clock">
         {if @search || @filter_type || @actor_name || @from || @to,
           do: "No matching activity.",
           else: "No activity recorded. Changes to hosts, users, keys and access will appear here."}

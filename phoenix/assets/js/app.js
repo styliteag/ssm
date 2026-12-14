@@ -25,6 +25,36 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/ssm"
 import topbar from "../vendor/topbar"
 
+// Keep the desktop rail stable through LiveView navigation and reloads.
+const Sidebar = {
+  mounted() {
+    const setCollapsed = collapsed => {
+      document.documentElement.toggleAttribute("data-compact-nav", collapsed)
+      this.el.setAttribute("aria-expanded", String(!collapsed))
+    }
+    let collapsed = document.documentElement.hasAttribute("data-compact-nav")
+    try { collapsed = localStorage.getItem("ssm:compact-nav") === "1" } catch { /* storage disabled */ }
+    setCollapsed(collapsed)
+    this.el.addEventListener("click", () => {
+      collapsed = !collapsed
+      setCollapsed(collapsed)
+      try { localStorage.setItem("ssm:compact-nav", collapsed ? "1" : "0") } catch { /* session only */ }
+    })
+  }
+}
+
+// Focus the active list search without interfering with text editing or dialogs.
+document.addEventListener("keydown", event => {
+  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
+  if (event.target.closest("input,textarea,select,[contenteditable]") || document.querySelector(".modal-open,dialog[open]")) return
+  const search = document.querySelector('main form[role="search"] input[type="search"]')
+  if (search) {
+    event.preventDefault()
+    search.focus()
+    search.select()
+  }
+})
+
 // Copy-to-clipboard: <button phx-hook="CopyToClipboard" data-copy="...">.
 // Sets data-copied for ~1.5s so markup can swap icon/label via CSS or :if.
 const CopyToClipboard = {
@@ -336,7 +366,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // heartbeat would race the proxy's timer (../dashboard 4.0.8).
   heartbeatIntervalMs: 20000,
   params: {_csrf_token: csrfToken, tz: timeZone},
-  hooks: {...colocatedHooks, CopyToClipboard, SelectSearch, Combobox, MatrixTitles},
+  hooks: {...colocatedHooks, Sidebar, CopyToClipboard, SelectSearch, Combobox, MatrixTitles},
 })
 
 // Show progress bar on live navigation and form submits
@@ -392,7 +422,7 @@ window.addEventListener("phx:navigate", ({detail}) => {
   try { sessionStorage.setItem(QUERY_KEY(location.pathname), location.search) } catch (_e) { /* private mode */ }
 })
 window.addEventListener("phx:page-loading-stop", ({detail}) => {
-  if (detail.kind !== "initial" || location.pathname === "/diff") return
+  if (detail.kind !== "initial" || location.pathname === "/diff" || new URLSearchParams(location.search).has("new")) return
   const key = QUERY_KEY(location.pathname)
   let saved = null
   try { saved = sessionStorage.getItem(key) } catch (_e) { return }

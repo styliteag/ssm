@@ -19,6 +19,26 @@ defmodule SsmWeb.HostsLiveTest do
     assert {:error, {:redirect, %{to: "/sign-in"}}} = live(conn, ~p"/hosts")
   end
 
+  test "the setup link opens the form directly and Cancel clears it", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/hosts?new=1")
+    assert has_element?(view, "#host-form")
+    view |> element("#host-form button[phx-click=cancel]") |> render_click()
+    assert_patch(view, ~p"/hosts")
+    refute has_element?(view, "#host-form")
+    assert Hosts.list_hosts() == []
+  end
+
+  test "bulk action scope explains the hidden hosts", %{conn: conn} do
+    visible = host_fixture(%{name: "visible"})
+    hidden = host_fixture(%{name: "hidden"})
+    Ssm.Diffs.StatusCache.put(visible.id, :synced)
+    Ssm.Diffs.StatusCache.put(hidden.id, {:needs_sync, 1, 0})
+    {:ok, view, _} = live(conn, ~p"/hosts?q=visible")
+    assert has_element?(view, "#sync-all-scope", "2 enabled hosts")
+    assert has_element?(view, "#sync-all-scope", "1 host outside")
+    assert has_element?(view, "#sync-all[data-confirm-type='sync 1']")
+  end
+
   test "one Hosts page includes comparison and sync on both list URLs", %{conn: conn} do
     host = host_fixture(%{name: "drifted"})
     other = host_fixture(%{name: "clean"})
@@ -210,6 +230,13 @@ defmodule SsmWeb.HostsLiveTest do
       |> render_submit()
 
     assert html =~ "can&#39;t be blank"
+
+    assert has_element?(
+             view,
+             "#host_name[aria-invalid=true][aria-describedby='host_name-errors']"
+           )
+
+    assert has_element?(view, "#host_name-errors [role=alert]")
     assert Hosts.list_hosts() == []
   end
 

@@ -40,6 +40,15 @@ defmodule SsmWeb.ActivitiesLiveTest do
     assert String.to_integer(first_id) == new.id
   end
 
+  test "a reversed date range explains how to recover", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/activities?from=2026-03-14&to=2026-03-12")
+    assert has_element?(view, "#activity-date-error[role=alert]", "end date")
+    refute has_element?(view, "#activity-empty")
+    view |> element("#activity-date-error a") |> render_click()
+    assert_patch(view, ~p"/activities")
+    refute has_element?(view, "#activity-date-error")
+  end
+
   test "filters by type via the select", %{conn: conn} do
     host_entry = log_entry(%{activity_type: "host", target: "host-thing"})
     key_entry = log_entry(%{activity_type: "key", target: "key-thing"})

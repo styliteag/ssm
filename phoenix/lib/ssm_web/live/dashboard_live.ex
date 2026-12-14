@@ -73,6 +73,7 @@ defmodule SsmWeb.DashboardLive do
       attention: Attention.items(hosts, statuses, Revocations.pending(scope)),
       host_count: length(hosts),
       disabled_host_count: Enum.count(hosts, & &1.disabled),
+      synced: Enum.count(statuses, fn {_, state} -> state == :synced end),
       unchecked: Enum.count(statuses, fn {_, state} -> state == :unchecked end)
     }
   end
@@ -99,8 +100,25 @@ defmodule SsmWeb.DashboardLive do
     }
   end
 
+  # Guide first setup using the same scoped totals as the metrics.
+  defp setup_steps(assigns) do
+    [
+      {assigns.host_count > 0, "Add a host", "Add the first host, then verify its SSH host key.",
+       ~p"/hosts?new=1"},
+      {assigns.user_count > 0, "Create an SSH user",
+       "Add the person or service that needs access.", ~p"/users"},
+      {assigns.key_count > 0, "Add a public key",
+       "Choose its owner and paste the SSH public key.", ~p"/keys"},
+      {assigns.authorization_count > 0, "Assign access",
+       "Choose a host and login, then sync the host to apply access.", ~p"/access"}
+    ]
+  end
+
   @impl true
   def render(assigns) do
+    steps = setup_steps(assigns)
+    assigns = assign(assigns, steps: steps, next_step: Enum.find_index(steps, &(not elem(&1, 0))))
+
     ~H"""
     <Layouts.app
       flash={@flash}
@@ -112,10 +130,59 @@ defmodule SsmWeb.DashboardLive do
         Dashboard
         <:subtitle>SSH access and host health</:subtitle>
         <:actions :if={@host_count > 0}>
+          <form action={~p"/hosts"} method="get" role="search" id="dashboard-host-search">
+            <input type="hidden" name="filter" value="all" />
+            <label class="input w-full">
+              <.icon name="hero-magnifying-glass" class="size-4 opacity-70" />
+              <input
+                type="search"
+                aria-label="Find a host"
+                aria-keyshortcuts="/"
+                name="q"
+                placeholder="Find a host by name or address"
+                required
+              />
+              <kbd class="kbd kbd-xs hidden lg:inline-flex">/</kbd>
+            </label>
+          </form>
           <.button navigate={~p"/hosts"} variant="primary">View hosts
           <.icon name="hero-arrow-right" class="size-4" /></.button>
         </:actions>
       </.header>
+
+      <section
+        :if={@can_add_host && @next_step != nil}
+        class={["setup-guide", @host_count == 0 && "first-host"]}
+        aria-labelledby="setup-title"
+      >
+        <% {_, action, hint, link} = Enum.at(@steps, @next_step) %>
+        <div class="setup-intro">
+          <div>
+            <h2 id="setup-title">Set up SSH access</h2>
+            <p>{hint}</p>
+          </div>
+          <.button id="setup-next" navigate={link} variant="primary">
+            {action} <.icon name="hero-arrow-right" class="size-4" />
+          </.button>
+        </div>
+        <Layouts.server_illustration :if={@host_count == 0} />
+        <ol id="setup-steps">
+          <li :for={{{done, title, _, path}, index} <- Enum.with_index(@steps)}>
+            <.link
+              navigate={if done && index == 0, do: ~p"/hosts", else: path}
+              class={done && "is-done"}
+              aria-current={index == @next_step && "step"}
+            >
+              <span class="step-number">
+                <.icon :if={done} name="hero-check" class="size-4" />
+                <span :if={done} class="sr-only">Complete</span>
+                <span :if={!done}>{index + 1}</span>
+              </span>
+              {title}
+            </.link>
+          </li>
+        </ol>
+      </section>
 
       <div class="metrics">
         <.stat_card
@@ -150,33 +217,32 @@ defmodule SsmWeb.DashboardLive do
         />
       </div>
 
-      <div class="grid gap-5 md:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      <div
+        :if={@host_count > 0 || !@can_add_host}
+        class="grid gap-5 md:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]"
+      >
         <section id="attention" class="dashboard-section">
           <%= if @host_count == 0 do %>
-            <h2>{if @can_add_host, do: "Set up SSH access", else: "No hosts in scope"}</h2>
-            <%= if @can_add_host do %>
-              <ol id="setup-steps">
-                <li :for={
-                  {step, title, hint, path} <- [
-                    {1, "Add a host", "Enter its address and verify its SSH key.", ~p"/hosts"},
-                    {2, "Choose an SSH user", "Add a person or service and their public key.",
-                     ~p"/users"},
-                    {3, "Assign access", "Choose the host and the login the user can use.",
-                     ~p"/access"}
-                  ]
-                }>
-                  <.link navigate={path} class="dashboard-row">
-                    <span class="step-number">{step}</span>
-                    <span><strong>{title}</strong><small>{hint}</small></span>
-                    <.icon name="hero-chevron-right" class="ml-auto size-4 shrink-0" />
-                  </.link>
-                </li>
-              </ol>
-            <% else %>
-              <p>Ask an administrator to assign a host to your account.</p>
-            <% end %>
+            <h2>No hosts in scope</h2>
+            <p>Ask an administrator to assign a host to your account.</p>
           <% else %>
-            <h2>Host status</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2>Host status</h2>
+              <.link
+                :if={@host_count > @disabled_host_count}
+                navigate={~p"/hosts?result=synced"}
+                class="link link-hover text-sm"
+              >
+                {@synced} of {@host_count - @disabled_host_count} enabled hosts in sync
+              </.link>
+            </div>
+            <progress
+              :if={@host_count > @disabled_host_count}
+              class="progress progress-primary h-1.5 w-full"
+              aria-label="Enabled hosts in sync"
+              value={@synced}
+              max={@host_count - @disabled_host_count}
+            />
             <p :if={@disabled_host_count == @host_count}>
               All hosts are disabled.
               <.link class="link" navigate={~p"/hosts?filter=disabled"}>View disabled hosts</.link>
@@ -227,7 +293,9 @@ defmodule SsmWeb.DashboardLive do
               <% @current_user.role == "viewer" -> %>
                 No results yet. An operator can run a login security check.
               <% true -> %>
-                No results yet. In <.link navigate={~p"/hosts"} class="link">Hosts</.link>, open Tools and choose Check login security.
+                Open <.link navigate={~p"/hosts"} class="link">Hosts</.link>
+                and choose <strong>Tools → Check login security</strong>
+                to review password login and elevated privileges.
             <% end %>
           </p>
           <div :if={@posture.checked > 0} class="grid">

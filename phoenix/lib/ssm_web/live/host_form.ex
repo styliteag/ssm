@@ -134,23 +134,35 @@ defmodule SsmWeb.HostForm do
     ~H"""
     <div>
       <.form for={@form} id="host-form" phx-change={@change} phx-submit={@submit} class="space-y-2">
-        <.input field={@form[:name]} type="text" label="Name" required />
+        <p :if={!@editing} class="mb-4 text-sm text-base-content/70">
+          After creating the host, verify its SSH host key to connect.
+        </p>
+        <.input field={@form[:name]} type="text" label="Host name" placeholder="web-01" required />
         <div class="grid grid-cols-3 gap-3">
           <div class="col-span-2">
             <.input
               field={@form[:address]}
               type="text"
-              label="Address"
+              label="Hostname or IP address"
+              placeholder="web-01.example.com"
               required
               readonly={!@global}
             />
           </div>
-          <.input field={@form[:port]} type="number" label="Port" required readonly={!@global} />
+          <.input
+            field={@form[:port]}
+            type="number"
+            min="1"
+            max="65535"
+            label="SSH port"
+            required
+            readonly={!@global}
+          />
         </div>
         <.input
           field={@form[:username]}
           type="text"
-          label="Connection user (ssm logs in as)"
+          label="SSH account used by SSM"
           required
           readonly={!@global}
         />
@@ -168,7 +180,7 @@ defmodule SsmWeb.HostForm do
           field={@form[:jump_via]}
           searchable
           type="select"
-          label="Jump via"
+          label="Jump host (optional)"
           prompt="None (direct connection)"
           options={Enum.map(@jump_candidates, &{&1.name, &1.id})}
           disabled={!@admin}
@@ -176,12 +188,12 @@ defmodule SsmWeb.HostForm do
         <p :if={!@admin} id="host-form-jump-hint" class="-mt-1 text-xs opacity-70">
           Jump hosts are set by an admin.
         </p>
-        <.input field={@form[:comment]} type="text" label="Comment" />
+        <.input field={@form[:comment]} type="text" label="Comment (optional)" />
         <.input field={@form[:disabled]} type="checkbox" label="Disabled (blocks all SSH)" />
 
         <div class="modal-action">
           <button type="button" class="btn btn-ghost" phx-click={@cancel}>Cancel</button>
-          <button type="submit" class="btn btn-primary">
+          <button type="submit" class="btn btn-primary" phx-disable-with="Saving…">
             {if @editing, do: "Save changes", else: "Create host"}
           </button>
         </div>

@@ -596,7 +596,14 @@ defmodule SsmWeb.KeysLive do
             options={Enum.map(@users, &{&1.username, &1.id})}
           />
         </form>
-        <form id="keys-search" phx-change="search" class="w-full sm:w-64">
+        <form
+          :if={@stats.total > 0 || @search != ""}
+          id="keys-search"
+          role="search"
+          phx-change="search"
+          phx-submit="search"
+          class="w-full sm:w-64"
+        >
           <.input
             type="search"
             name="q"
@@ -627,7 +634,7 @@ defmodule SsmWeb.KeysLive do
 
       <.view_toggle :if={@key_count > 0} id="keys-view" view={@view} />
 
-      <.empty_state :if={@key_count == 0} id="keys-empty">
+      <.empty_state :if={@key_count == 0} id="keys-empty" icon="hero-key">
         <%= cond do %>
           <% @filter_user_id || @search != "" || @type_filter != "all" -> %>
             No keys match the current filters.

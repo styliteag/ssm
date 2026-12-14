@@ -77,12 +77,14 @@ defmodule SsmWeb.DashboardLiveTest do
       assert has_element?(view, ~s(#attention-unpinned a[href="/hosts?filter=unpinned"]), "4")
     end
 
-    test "offers setup only when empty and reserves the all-clear for checked hosts", %{
-      conn: conn
-    } do
+    test "keeps setup visible until access is configured and reserves the all-clear for checked hosts",
+         %{
+           conn: conn
+         } do
       Ssm.Diffs.StatusCache.reset()
       {:ok, empty, _} = live(conn, ~p"/dashboard")
-      assert has_element?(empty, "#setup-steps a[href='/hosts']")
+      assert has_element?(empty, "#setup-next[href='/hosts?new=1']", "Add a host")
+      assert has_element?(empty, "#setup-steps a[aria-current=step]", "Add a host")
       refute has_element?(empty, "#attention-none")
 
       host =
@@ -91,11 +93,23 @@ defmodule SsmWeb.DashboardLiveTest do
         })
 
       {:ok, pending, _} = live(conn, ~p"/dashboard")
+      assert has_element?(pending, "#setup-next[href='/users']", "Create an SSH user")
       assert has_element?(pending, "#attention-unchecked")
       refute has_element?(pending, "#attention-none")
       store(host, "synced", [])
       {:ok, checked, _} = live(conn, ~p"/dashboard")
       assert has_element?(checked, "#attention-none")
+      assert has_element?(checked, "progress[value='1'][max='1']")
+
+      user = user_fixture()
+      {:ok, needs_key, _} = live(conn, ~p"/dashboard")
+      assert has_element?(needs_key, "#setup-next[href='/keys']")
+      key_fixture(user)
+      {:ok, needs_access, _} = live(conn, ~p"/dashboard")
+      assert has_element?(needs_access, "#setup-next[href='/access']")
+      authorization_fixture(user, host)
+      {:ok, complete, _} = live(conn, ~p"/dashboard")
+      refute has_element?(complete, "#setup-steps")
     end
   end
 

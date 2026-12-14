@@ -555,17 +555,22 @@ defmodule SsmWeb.UsersLive do
         </:actions>
       </.header>
 
-      <.list_search
+      <div
         :if={@user_count > 0 || @q || @status}
-        id="users-search"
-        q={@q}
-        placeholder="Search user or comment"
-        filters={[
-          {"status", @status, [{"All", ""}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
-        ]}
-      />
+        class="flex flex-wrap items-center justify-between gap-3"
+      >
+        <.list_search
+          id="users-search"
+          q={@q}
+          placeholder="Search user or comment"
+          filters={[
+            {"status", @status, [{"All", ""}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
+          ]}
+        />
 
-      <.empty_state :if={@user_count == 0} id="users-empty">
+        <.view_toggle :if={@user_count > 0} id="users-view" view={@view} />
+      </div>
+      <.empty_state :if={@user_count == 0} id="users-empty" icon="hero-users">
         <%= cond do %>
           <% @q || @status -> %>
             No matching SSH users.
@@ -601,8 +606,6 @@ defmodule SsmWeb.UsersLive do
         </button>
         <button class="btn btn-ghost btn-sm" phx-click="clear-selection">Clear</button>
       </div>
-
-      <.view_toggle :if={@user_count > 0} id="users-view" view={@view} />
 
       <ul
         :if={@view == "cards" and @user_count > 0}

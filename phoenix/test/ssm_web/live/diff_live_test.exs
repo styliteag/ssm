@@ -414,6 +414,7 @@ defmodule SsmWeb.DiffLiveTest do
     render_async(view)
 
     assert has_element?(view, "#diff-detail-read-error", "non-JSON")
+    assert has_element?(view, "#diff-detail-read-error button[phx-click=refresh]", "Retry read")
   end
 
   test "disabled hosts show the disabled notice and sync stays unreachable", %{conn: conn} do
@@ -688,6 +689,28 @@ defmodule SsmWeb.DiffLiveTest do
       assert Enum.any?(MockClient.calls().exec_inputs, fn {_id, cmd, _input} ->
                String.contains?(cmd, "set_authorized_keyfile deploy")
              end)
+    end
+
+    test "a pending key check shows progress and blocks bulk sync until it finishes", %{
+      conn: conn
+    } do
+      host = synced_setup()
+      Ssm.Diffs.StatusCache.put(host.id, {:needs_sync, 1, 0})
+      {:ok, view, _} = live(conn, ~p"/hosts")
+      :sys.suspend(MockClient)
+
+      try do
+        view |> element("#recheck-row-#{host.id}") |> render_click()
+        assert has_element?(view, "#diff-row-#{host.id} [role=status]", "Checking")
+        assert has_element?(view, "#sync-all[disabled]")
+        assert has_element?(view, "#recheck-all[disabled]")
+      after
+        :sys.resume(MockClient)
+      end
+
+      render_async(view)
+      assert has_element?(view, "#diff-row-#{host.id}", "in sync")
+      refute has_element?(view, "#recheck-all[disabled]")
     end
 
     test "per-row recheck refreshes one host", %{conn: conn} do

@@ -284,7 +284,7 @@ defmodule SsmWeb.GrantsLive do
 
       <.list_search id="grants-search" q={@q} placeholder="Search user, target, login, comment" />
 
-      <.empty_state :if={@grants == []} id="no-grants">
+      <.empty_state :if={@grants == []} id="no-grants" icon="hero-user-group">
         <%= cond do %>
           <% @q || @filters.user_id || @filters.customer_id || @filters.group_id -> %>
             No grants match these filters.

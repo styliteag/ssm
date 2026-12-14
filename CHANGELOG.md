@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The desktop sidebar collapses to give tables more room. Hosts keeps a compact list on
+  laptops, shows which bulk actions include hidden hosts and indicates pending key checks.
+- The dashboard guides first setup through assigning access, opens the first host form
+  directly and shows how many enabled hosts are in sync. Press / to focus search.
+- Forms and empty lists give clearer guidance. A failed host read can be retried in place.
+
 ## [4.22.1] - 2026-12-14
 
 ### Fixed
