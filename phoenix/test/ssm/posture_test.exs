@@ -69,6 +69,23 @@ defmodule Ssm.PostureTest do
     assert {wim.ssh.level, wim.su.level, wim.sudo.text} == {:ok, :warning, "ALL, no password"}
   end
 
+  test "root's own sudo is not a finding: it is root already" do
+    sudo_all = %{
+      "exit" => 0,
+      "output" => "User root may run the following commands on h:\n    (ALL) ALL\n"
+    }
+
+    report =
+      update_in(@report["accounts"], fn [root, wim] ->
+        [%{root | "sudo" => sudo_all}, %{wim | "sudo" => %{"exit" => 1, "output" => ""}}]
+      end)
+
+    rated = Ssm.Posture.Rating.rate(report)
+    root = Enum.find(rated.accounts, &(&1.login == "root"))
+    assert {root.su.level, root.sudo.level, root.sudo.text} == {:na, :na, "–"}
+    refute :sudo_all in rated.flags
+  end
+
   test "a failed read keeps the last report and records the error", %{host: host} do
     MockClient.set_exec(host.id, @command, %Result{stdout: Jason.encode!(@report)})
     {:ok, _} = Posture.check_host(host.id)

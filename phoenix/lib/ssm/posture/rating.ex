@@ -10,7 +10,8 @@ defmodule Ssm.Posture.Rating do
   ALL without password, su to root without password), `:warning` (password
   login from some networks, su to root with root's password, sudo ALL with
   password, limited sudo with a root shell command), `:info` (other limited
-  sudo), `:unknown` (could not be read: never shown as fine), `:ok`, `:na`.
+  sudo), `:unknown` (could not be read: never shown as fine), `:ok`, `:na`
+  (su and sudo/doas of a uid-0 account: it is root already).
 
   Acknowledged findings (`Ssm.Posture.Ack`, keyed `{login, check}`) keep
   their level but carry `ack` and count for neither the worst level nor the
@@ -92,7 +93,7 @@ defmodule Ssm.Posture.Rating do
       uid: account["uid"],
       ssh: acked.(ssh(Sshd.remote(report, account)), "ssh"),
       su: acked.(su(Su.root(report, account)), "su"),
-      sudo: acked.(sudo(rights), "sudo"),
+      sudo: acked.(sudo(account, rights), "sudo"),
       rights: rights
     }
   end
@@ -115,6 +116,10 @@ defmodule Ssm.Posture.Rating do
   defp su({:no, reason}), do: cell(:ok, "no", reason)
   defp su({:unknown, reason}), do: cell(:unknown, "unknown", reason)
   defp su({:na, _reason}), do: cell(:na, "–", "this is root")
+
+  # root runs everything as root already: sudo or doas give it nothing
+  defp sudo(%{"uid" => 0}, _rights), do: cell(:na, "–", "this is root")
+  defp sudo(_account, rights), do: sudo(rights)
 
   defp sudo(%{level: :all, nopasswd: true, source: source}),
     do: cell(:critical, "ALL, no password", "#{source}: any command as root without a password")
