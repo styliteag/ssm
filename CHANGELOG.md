@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.22.4] - 2026-12-14
+
 ### Fixed
 
 - Access matrix: rows scrolled over the column headers on the left (4.22.3 regression from the sticky table headers).
