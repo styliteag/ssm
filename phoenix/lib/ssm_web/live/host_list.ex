@@ -784,7 +784,7 @@ defmodule SsmWeb.HostList do
     <.link
       :if={@rated && !@host.disabled}
       id={"posture-badge-#{@host.id}"}
-      navigate={host_path(@host.id) <> "#login-posture"}
+      navigate={host_security_path(@host.id)}
       class={["badge badge-sm whitespace-nowrap", SsmWeb.LoginPosture.badge(@rated.worst)]}
       title={posture_title(@rated)}
     >

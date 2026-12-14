@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Host page: "SSH keys" and "Login security" are now two tabs. Login security opens without reading the keys over SSH, so it no longer jumps away while the keys load; its tab shows the worst finding. The hosts list's login security badge and old `#login-posture` links open that tab.
+
 ## [4.22.5] - 2026-12-14
 
 ### Added

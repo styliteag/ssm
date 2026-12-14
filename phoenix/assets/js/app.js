@@ -392,6 +392,15 @@ const MatrixTitles = {
 }
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+// Login security has its own tab on the host page (?tab=security); a saved
+// or shared link to the old section anchor opens that tab. Before
+// new LiveSocket: it keeps the URL it was built with for the join.
+if (location.pathname === "/diff" && location.hash === "#login-posture") {
+  const params = new URLSearchParams(location.search)
+  params.set("tab", "security")
+  history.replaceState(history.state, "", `${location.pathname}?${params}`)
+}
+
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   // 30s default is exactly the idle timeout many proxies ship with — every

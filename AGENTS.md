@@ -291,8 +291,9 @@ password, PAM group gates, `trust` = without password), `Sudo` (sudo and doas: a
 NOPASSWD, root-shell commands) and `Rating` (levels `critical|warning|info|unknown|ok|na`, flags
 `password_login|sudo_all|su_root`). `Posture.check_host/2` refuses a disabled host before SSH (and
 forgets its row, as `Hosts.update_host/2` does on a disable); the `HostChecks.sweep/1` default
-check runs it after each key check that reached the host. UI: diff page section
-`SsmWeb.LoginPosture` (event `posture-check`, not for viewers), hosts list column and filters
+check runs it after each key check that reached the host. UI: the host page's tab "Login security"
+(`?tab=security`, `Links.host_security_path/1`; the default tab "SSH keys" is the live diff, read over
+SSH only while that tab is open), `SsmWeb.LoginPosture` (event `posture-check`, not for viewers), hosts list column and filters
 `password_login|sudo_all|su_root`, dashboard tile. "Check login security" for many hosts
 (`SsmWeb.PostureCheckAll`, event `posture_check_all`, not for viewers; `SSM_SYNC_CONCURRENCY` at a
 time) under Hosts → Tools for enabled hosts in the filtered list or all enabled hosts in scope. Not in `/api/v2`, the checkmk export or the

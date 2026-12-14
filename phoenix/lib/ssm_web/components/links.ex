@@ -18,6 +18,9 @@ defmodule SsmWeb.Links do
   @doc "Path of a host's diff (keys on the host vs. the database)."
   def host_path(host_id), do: ~p"/diff?host_id=#{host_id}"
 
+  @doc "Path of a host page's \"Login security\" tab."
+  def host_security_path(host_id), do: ~p"/diff?host_id=#{host_id}&tab=security"
+
   @doc "Path of an SSH user's page."
   def user_path(user_id), do: ~p"/users/#{user_id}"
 

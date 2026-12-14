@@ -117,11 +117,42 @@ defmodule SsmWeb.DiffLive do
   @impl true
   def handle_params(params, _uri, socket) do
     selected = if socket.assigns.live_action == :diff, do: fresh_host(socket, params["host_id"])
+    tab = host_tab(selected, params["tab"])
+
+    if same_host?(socket, selected) do
+      {:noreply, show_tab(socket, tab)}
+    else
+      {:noreply, open_host(socket, params, selected, tab)}
+    end
+  end
+
+  # the host page's tabs: "SSH keys" (the live diff, read over SSH) and
+  # "Login security" (stored posture, no SSH read on opening it); a disabled
+  # host has only the first
+  defp host_tab(%Host{disabled: false}, "security"), do: :security
+  defp host_tab(_host, _tab), do: :keys
+
+  defp same_host?(%{assigns: %{selected: %Host{id: id}}}, %Host{id: id}), do: true
+  defp same_host?(_socket, _selected), do: false
+
+  # switching tabs keeps what was read; the keys are read the first time
+  # their tab opens
+  defp show_tab(socket, tab) do
+    socket = assign(socket, :tab, tab)
+    %{selected: host, detail: detail, detail_loading: loading} = socket.assigns
+
+    if tab == :keys and is_nil(detail) and !loading and !read_only?(socket) and connected?(socket),
+      do: start_detail_async(socket, host),
+      else: socket
+  end
+
+  defp open_host(socket, params, selected, tab) do
     socket = if selected, do: socket, else: HostList.params(socket, params)
 
     socket =
       assign(socket,
         selected: selected,
+        tab: tab,
         posture: posture_of(socket, selected && selected.id),
         posture_checking: false,
         posture_ack: nil,
@@ -129,19 +160,16 @@ defmodule SsmWeb.DiffLive do
         detail_error: nil
       )
 
-    socket =
-      cond do
-        selected && read_only?(socket) ->
-          assign(socket, :detail_error, "Live diffs need an operator account (read-only access).")
+    cond do
+      selected && read_only?(socket) ->
+        assign(socket, :detail_error, "Live diffs need an operator account (read-only access).")
 
-        (connected?(socket) and selected) && !selected.disabled ->
-          start_detail_async(socket, selected)
+      (connected?(socket) and selected) && !selected.disabled && tab == :keys ->
+        start_detail_async(socket, selected)
 
-        true ->
-          socket
-      end
-
-    {:noreply, socket}
+      true ->
+        socket
+    end
   end
 
   ## Async work
@@ -1508,6 +1536,47 @@ defmodule SsmWeb.DiffLive do
 
   ## Render
 
+  attr :host, :map, required: true
+  attr :tab, :atom, required: true
+  attr :posture, :any, default: nil
+
+  # the host page's two pages: keys (read over SSH) and login security (stored)
+  defp host_tabs(assigns) do
+    assigns = assign(assigns, :rated, assigns.posture && assigns.posture.rated)
+
+    ~H"""
+    <nav id="host-tabs" role="tablist" aria-label="Host pages" class="tabs tabs-border -mx-2">
+      <.link
+        id="host-tab-keys"
+        patch={host_path(@host.id)}
+        replace
+        role="tab"
+        aria-selected={to_string(@tab == :keys)}
+        class={["tab gap-1.5", @tab == :keys && "tab-active"]}
+      >
+        <.icon name="hero-key" class="size-4" /> SSH keys
+      </.link>
+      <.link
+        id="host-tab-security"
+        patch={host_security_path(@host.id)}
+        replace
+        role="tab"
+        aria-selected={to_string(@tab == :security)}
+        class={["tab gap-1.5", @tab == :security && "tab-active"]}
+      >
+        <.icon name="hero-shield-check" class="size-4" /> Login security
+        <span
+          :if={@rated}
+          id="host-tab-security-worst"
+          class={["badge badge-xs whitespace-nowrap", SsmWeb.LoginPosture.badge(@rated.worst)]}
+        >
+          {SsmWeb.LoginPosture.worst_text(@rated)}
+        </span>
+      </.link>
+    </nav>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1556,6 +1625,7 @@ defmodule SsmWeb.DiffLive do
                 admin={@current_user.role == "admin"}
               />
               <button
+                :if={@tab == :keys}
                 id="refresh-diff"
                 class="btn btn-ghost btn-sm"
                 phx-click="refresh"
@@ -1567,6 +1637,7 @@ defmodule SsmWeb.DiffLive do
                 /> Read again
               </button>
               <button
+                :if={@tab == :keys}
                 id="sync-host"
                 class={[
                   "btn btn-sm",
@@ -1584,136 +1655,120 @@ defmodule SsmWeb.DiffLive do
             </div>
           </div>
 
-          <div :if={@selected.disabled} class="flex flex-wrap items-center gap-3 text-sm">
-            <span class="opacity-70">Host is disabled: ssm does not connect to it.</span>
-            <button
-              :if={@current_user.role != "viewer"}
-              id="host-disabled-enable"
-              type="button"
-              class="btn btn-sm"
-              phx-click="host-toggle"
-            >
-              <.icon name="hero-power" class="size-4" /> Enable host
-            </button>
-          </div>
+          <.host_tabs :if={!@selected.disabled} host={@selected} tab={@tab} posture={@posture} />
 
-          <SsmWeb.HostSetup.checklist
-            :if={setup?(@selected, @statuses)}
-            host={@selected}
-            status={@statuses[@selected.id]}
-            admin={@current_user.role == "admin"}
-            loading={@detail_loading}
-            error={@detail_error || (@detail && @detail.read_error)}
-          />
-
-          <div
-            :if={@detail_error && !setup?(@selected, @statuses)}
-            class="alert alert-error text-sm"
-            id="diff-detail-error"
-            role="alert"
-          >
-            <.icon name="hero-exclamation-triangle" class="size-4" />
-            <span class="min-w-0 [overflow-wrap:anywhere]">{@detail_error}</span>
-            <button
-              :if={@current_user.role != "viewer"}
-              type="button"
-              class="btn btn-sm"
-              phx-click="refresh"
-              disabled={@detail_loading}
-            >Retry read</button>
-          </div>
-
-          <div
-            :if={@detail && @detail.read_error && !setup?(@selected, @statuses)}
-            class="alert alert-error text-sm"
-            id="diff-detail-read-error"
-            role="alert"
-          >
-            <.icon name="hero-exclamation-triangle" class="size-4" />
-            <span>Could not read the host’s authorized_keys. The list below is incomplete. {@detail.read_error}</span>
-            <button
-              :if={@current_user.role != "viewer"}
-              type="button"
-              class="btn btn-sm"
-              phx-click="refresh"
-              disabled={@detail_loading}
-            >Retry read</button>
-          </div>
-
-          <div
-            :if={@detail && @detail.keys_command}
-            class="alert alert-warning text-sm"
-            id="diff-detail-keys-command"
-          >
-            <.icon name="hero-exclamation-triangle" class="size-4" />
-            sshd also takes keys from an AuthorizedKeysCommand ({@detail.keys_command}): ssm
-            neither sees nor manages them; a revocation in ssm does not reach them.
-          </div>
-
-          <div :if={@detail_loading && !@detail} id="host-read-progress" class="space-y-4 py-3">
-            <div class="flex flex-wrap items-center gap-3 text-sm">
-              <span role="status">
-                <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
-                Reading keys over SSH…
-              </span>
+          <div :if={@tab == :keys} id="host-keys" class="contents">
+            <div :if={@selected.disabled} class="flex flex-wrap items-center gap-3 text-sm">
+              <span class="opacity-70">Host is disabled: ssm does not connect to it.</span>
               <button
-                id="cancel-read"
+                :if={@current_user.role != "viewer"}
+                id="host-disabled-enable"
                 type="button"
-                class="btn btn-ghost btn-xs"
-                phx-click="cancel-read"
+                class="btn btn-sm"
+                phx-click="host-toggle"
               >
-                Cancel
+                <.icon name="hero-power" class="size-4" /> Enable host
               </button>
             </div>
-            <div aria-hidden="true" class="space-y-3">
-              <div :for={width <- ["w-1/3", "w-full", "w-3/4"]} class={["skeleton h-4", width]}></div>
+
+            <SsmWeb.HostSetup.checklist
+              :if={setup?(@selected, @statuses)}
+              host={@selected}
+              status={@statuses[@selected.id]}
+              admin={@current_user.role == "admin"}
+              loading={@detail_loading}
+              error={@detail_error || (@detail && @detail.read_error)}
+            />
+
+            <div
+              :if={@detail_error && !setup?(@selected, @statuses)}
+              class="alert alert-error text-sm"
+              id="diff-detail-error"
+              role="alert"
+            >
+              <.icon name="hero-exclamation-triangle" class="size-4" />
+              <span class="min-w-0 [overflow-wrap:anywhere]">{@detail_error}</span>
+              <button
+                :if={@current_user.role != "viewer"}
+                type="button"
+                class="btn btn-sm"
+                phx-click="refresh"
+                disabled={@detail_loading}
+              >Retry read</button>
             </div>
-          </div>
 
-          <div
-            :if={@detail && drift?(@statuses[@selected.id])}
-            id="sync-preview"
-            class="sync-preview flex flex-wrap items-center gap-x-4 gap-y-2 text-sm"
-          >
-            <span class="font-medium">{sync_preview(@statuses[@selected.id])}</span>
-            <span class="inline-flex items-center gap-1 text-xs opacity-80">
-              <.icon name="hero-plus-circle" class="size-4 text-success" /> added by Sync
-            </span>
-            <span class="inline-flex items-center gap-1 text-xs opacity-80">
-              <.icon name="hero-minus-circle" class="size-4 text-error" /> removed by Sync
-            </span>
-            <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-xs">
-              <input
-                id="changes-only"
-                type="checkbox"
-                class="toggle toggle-xs"
-                phx-click={JS.toggle_class("changes-only", to: "#diff-detail")}
-              /> Show changes only
-            </label>
-          </div>
+            <div
+              :if={@detail && @detail.read_error && !setup?(@selected, @statuses)}
+              class="alert alert-error text-sm"
+              id="diff-detail-read-error"
+              role="alert"
+            >
+              <.icon name="hero-exclamation-triangle" class="size-4" />
+              <span>Could not read the host’s authorized_keys. The list below is incomplete. {@detail.read_error}</span>
+              <button
+                :if={@current_user.role != "viewer"}
+                type="button"
+                class="btn btn-sm"
+                phx-click="refresh"
+                disabled={@detail_loading}
+              >Retry read</button>
+            </div>
 
-          <.login_diff
-            :for={login <- available_logins(@detail)}
-            login={login}
-            keyfiles={@keyfiles}
-            current_user={@current_user}
-            selected={@selected}
-            syncing={@syncing}
-            host_auths={@host_auths}
-            key_owners={@key_owners}
-            host_error={host_read_error(@detail)}
-          />
+            <div
+              :if={@detail && @detail.keys_command}
+              class="alert alert-warning text-sm"
+              id="diff-detail-keys-command"
+            >
+              <.icon name="hero-exclamation-triangle" class="size-4" />
+              sshd also takes keys from an AuthorizedKeysCommand ({@detail.keys_command}): ssm
+              neither sees nor manages them; a revocation in ssm does not reach them.
+            </div>
 
-          <details
-            :if={unavailable_logins(@detail) != []}
-            id="unavailable-logins"
-            class="rounded-box border border-base-300 px-3 py-2"
-          >
-            <summary class="cursor-pointer text-sm opacity-80">
-              {unavailable_summary(unavailable_logins(@detail))}
-            </summary>
+            <div :if={@detail_loading && !@detail} id="host-read-progress" class="space-y-4 py-3">
+              <div class="flex flex-wrap items-center gap-3 text-sm">
+                <span role="status">
+                  <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+                  Reading keys over SSH…
+                </span>
+                <button
+                  id="cancel-read"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  phx-click="cancel-read"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div aria-hidden="true" class="space-y-3">
+                <div :for={width <- ["w-1/3", "w-full", "w-3/4"]} class={["skeleton h-4", width]}>
+                </div>
+              </div>
+            </div>
+
+            <div
+              :if={@detail && drift?(@statuses[@selected.id])}
+              id="sync-preview"
+              class="sync-preview flex flex-wrap items-center gap-x-4 gap-y-2 text-sm"
+            >
+              <span class="font-medium">{sync_preview(@statuses[@selected.id])}</span>
+              <span class="inline-flex items-center gap-1 text-xs opacity-80">
+                <.icon name="hero-plus-circle" class="size-4 text-success" /> added by Sync
+              </span>
+              <span class="inline-flex items-center gap-1 text-xs opacity-80">
+                <.icon name="hero-minus-circle" class="size-4 text-error" /> removed by Sync
+              </span>
+              <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  id="changes-only"
+                  type="checkbox"
+                  class="toggle toggle-xs"
+                  phx-click={JS.toggle_class("changes-only", to: "#diff-detail")}
+                /> Show changes only
+              </label>
+            </div>
+
             <.login_diff
-              :for={login <- unavailable_logins(@detail)}
+              :for={login <- available_logins(@detail)}
               login={login}
               keyfiles={@keyfiles}
               current_user={@current_user}
@@ -1723,12 +1778,33 @@ defmodule SsmWeb.DiffLive do
               key_owners={@key_owners}
               host_error={host_read_error(@detail)}
             />
-          </details>
+
+            <details
+              :if={unavailable_logins(@detail) != []}
+              id="unavailable-logins"
+              class="rounded-box border border-base-300 px-3 py-2"
+            >
+              <summary class="cursor-pointer text-sm opacity-80">
+                {unavailable_summary(unavailable_logins(@detail))}
+              </summary>
+              <.login_diff
+                :for={login <- unavailable_logins(@detail)}
+                login={login}
+                keyfiles={@keyfiles}
+                current_user={@current_user}
+                selected={@selected}
+                syncing={@syncing}
+                host_auths={@host_auths}
+                key_owners={@key_owners}
+                host_error={host_read_error(@detail)}
+              />
+            </details>
+          </div>
         </div>
       </section>
 
       <SsmWeb.LoginPosture.section
-        :if={@selected && !@selected.disabled}
+        :if={@selected && @tab == :security}
         posture={@posture}
         checking={@posture_checking}
         ack={@posture_ack}

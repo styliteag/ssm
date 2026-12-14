@@ -63,9 +63,37 @@ defmodule SsmWeb.LoginPostureLiveTest do
 
   defp login_as(conn, provider, role), do: sso_login(conn, provider, %{"orbit_role" => role})
 
+  test "keys and login security are separate tabs; the security tab reads nothing over SSH",
+       %{conn: conn, provider: p, host: host} do
+    {:ok, _} = Ssm.Posture.check_host(host.id)
+    before = length(MockClient.calls().connect)
+
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}&tab=security")
+    assert has_element?(lv, "#host-tab-security.tab-active")
+    assert has_element?(lv, "#host-tab-security-worst", "password login")
+    assert has_element?(lv, "#login-posture")
+    refute has_element?(lv, "#host-keys")
+    refute has_element?(lv, "#sync-host")
+    assert length(MockClient.calls().connect) == before
+
+    lv |> element("#host-tab-keys") |> render_click()
+    assert_patch(lv, ~p"/diff?host_id=#{host.id}")
+    assert has_element?(lv, "#host-keys")
+    refute has_element?(lv, "#login-posture")
+    render_async(lv)
+    assert length(MockClient.calls().connect) > before
+
+    # back to security and to keys again: the keys already read are kept
+    lv |> element("#host-tab-security") |> render_click()
+    read = length(MockClient.calls().connect)
+    lv |> element("#host-tab-keys") |> render_click()
+    render_async(lv)
+    assert length(MockClient.calls().connect) == read
+  end
+
   test "an operator checks a host; findings first, the rest behind Show",
        %{conn: conn, provider: p, host: host} do
-    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}&tab=security")
     assert has_element?(lv, "#login-posture-none")
 
     lv |> element("#login-posture-check") |> render_click()
@@ -82,7 +110,7 @@ defmodule SsmWeb.LoginPostureLiveTest do
     {:ok, _} = Ssm.Posture.check_host(host.id)
     calls = length(MockClient.calls().exec)
 
-    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}")
+    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}&tab=security")
     assert has_element?(lv, "#posture-deploy-ssh[data-level=critical]")
     refute has_element?(lv, "#login-posture-check")
 
@@ -96,7 +124,13 @@ defmodule SsmWeb.LoginPostureLiveTest do
     conn = login_as(conn, p, "admin")
 
     {:ok, lv, _} = live(conn, ~p"/hosts")
-    assert has_element?(lv, "#posture-badge-#{host.id}", "password login")
+
+    assert has_element?(
+             lv,
+             ~s(#posture-badge-#{host.id}[href="/diff?host_id=#{host.id}&tab=security"]),
+             "password login"
+           )
+
     refute has_element?(lv, "#posture-badge-#{other.id}")
     assert has_element?(lv, "#filter-sudo_all", "(1)")
 
@@ -166,7 +200,7 @@ defmodule SsmWeb.LoginPostureLiveTest do
   test "an operator acknowledges a finding with a comment and withdraws it",
        %{conn: conn, provider: p, host: host} do
     {:ok, _} = Ssm.Posture.check_host(host.id)
-    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}&tab=security")
 
     lv |> element("#posture-deploy-sudo-ack-open") |> render_click()
     lv |> form("#posture-ack-form", ack: %{comment: ""}) |> render_submit()
@@ -185,7 +219,7 @@ defmodule SsmWeb.LoginPostureLiveTest do
   test "an operator acknowledges every open finding of a host at once",
        %{conn: conn, provider: p, host: host} do
     {:ok, _} = Ssm.Posture.check_host(host.id)
-    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}")
+    {:ok, lv, _} = live(login_as(conn, p, "operator"), ~p"/diff?host_id=#{host.id}&tab=security")
 
     lv |> element("#login-posture-ack-all") |> render_click()
     assert has_element?(lv, "#posture-ack-modal", "Acknowledge all findings")
@@ -200,7 +234,7 @@ defmodule SsmWeb.LoginPostureLiveTest do
 
   test "a viewer cannot acknowledge", %{conn: conn, provider: p, host: host} do
     {:ok, _} = Ssm.Posture.check_host(host.id)
-    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}")
+    {:ok, lv, _} = live(login_as(conn, p, "viewer"), ~p"/diff?host_id=#{host.id}&tab=security")
     refute has_element?(lv, "#posture-deploy-sudo-ack-open")
 
     render_hook(lv, "posture-ack-open", %{"login" => "deploy", "check" => "sudo"})
