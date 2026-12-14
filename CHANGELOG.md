@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.21.1] - 2026-12-14
+
 ### Added
 
 - Hosts list: "Check login security" reads the login security of every enabled host in the list
