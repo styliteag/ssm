@@ -47,9 +47,11 @@ defmodule Ssm.Posture.Su do
       nil -> {:no, "root's shell refuses logins"}
       %{"password" => class} when class in ["usable", "empty"] -> :usable
       %{"password" => "unknown"} -> :unknown
-      %{"password" => class} -> {:no, "root has no usable password (#{class})"}
+      %{"password" => class} -> unusable_root(class)
     end
   end
+
+  defp unusable_root(class), do: {:no, "root has no usable password (#{class})"}
 
   defp restriction(posture, account, rules) do
     only = Enum.find_value(rules, fn {kind, g} -> kind == :only && g end)

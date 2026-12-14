@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The repository's security scan passes again: it had flagged the login security code's labels
+  (such as "root has a password") as possible passwords. No change in behaviour.
+
 ## [4.22.0] - 2026-12-14
 
 ### Added

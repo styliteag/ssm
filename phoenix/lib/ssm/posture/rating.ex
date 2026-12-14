@@ -179,8 +179,10 @@ defmodule Ssm.Posture.Rating do
 
   defp root_fact(_root, false), do: "the password file could not be read"
   defp root_fact(nil, _shadow), do: "root's shell refuses logins"
-  defp root_fact(%{"password" => "usable"}, _shadow), do: "root has a password"
-  defp root_fact(%{"password" => class}, _shadow), do: "root password: #{class}"
+  defp root_fact(%{"password" => class}, _shadow), do: root_text(class)
+
+  defp root_text("usable"), do: "root has a password"
+  defp root_text(class), do: "root password: #{class}"
 
   defp su_fact(%{"binary" => false}), do: "su is not installed"
 

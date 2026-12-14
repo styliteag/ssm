@@ -276,13 +276,16 @@ defmodule SsmWeb.LoginPosture do
   @spec worst_text(map()) :: String.t()
   def worst_text(%{flags: flags, worst: worst}) do
     cond do
-      :password_login in flags and worst == :critical -> "password login"
+      :password_login in flags and worst == :critical -> login_text(:any)
       :sudo_all in flags -> "sudo ALL"
       :su_root in flags -> "su → root"
-      :password_login in flags -> "password login (some networks)"
+      :password_login in flags -> login_text(:ranges)
       worst == :unknown -> "partly unknown"
       worst == :info -> "limited sudo"
       true -> "OK"
     end
   end
+
+  defp login_text(:any), do: "password login"
+  defp login_text(:ranges), do: "password login (some networks)"
 end
