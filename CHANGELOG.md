@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.23.0] - 2026-12-15
+
 ### Added
 
 - Host page: every login has an "Add access" button. Its dialog gives an SSH user, or for admins a certificate authority with its principals, access as that login on the host, with optional authorized_keys options and a comment. SSH users that already have access as the login are not offered. Database only: the host changes at its next sync.
