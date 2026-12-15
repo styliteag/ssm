@@ -169,7 +169,10 @@ Every sync outcome is audit-logged (`Ssm.Diffs.SyncAudit`). Sync (full and remov
 for the holder through the process dictionary — a bare nested `:global.trans` releases early);
 the listing reports each file's `sha256` and a write passes it back (`set_authorized_keyfile
 <login> <ssh_user> <sha256>`): a file changed since the read is refused `(stale)`, a sync skips
-the login. `Ssm.Diffs.KeyRemoval` has no UI caller: in the web UI only the "Sync" buttons write to
+the login. The diff page's "Add access" per login (`SsmWeb.AddAccessDialog`, events
+`add-access-open|validate|save|cancel`, not for viewers or disabled hosts) creates one access row
+for that host and login through `Authorizations.create_authorization/3` (host and login fixed in the
+dialog, not taken from the form; certificate authorities only for admins). `Ssm.Diffs.KeyRemoval` has no UI caller: in the web UI only the "Sync" buttons write to
 a host (user decision 2026-11-09). KeyRemoval reads the login fresh,
 re-diffs it (`Diffs.login_diff_for_write/2`, refuses without the own key like a sync), drops
 only lines still `extra_on_host` and writes the rest through `set_authorized_keyfile`;

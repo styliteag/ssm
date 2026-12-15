@@ -45,6 +45,7 @@ defmodule SsmWeb.DiffLive do
   alias Ssm.Users.KeyAssignment
   alias Ssm.Users.KeyParser
   alias Ssm.Users.UserKey
+  alias SsmWeb.AddAccessDialog
   alias SsmWeb.ErrorText
   alias SsmWeb.HostForm
   alias SsmWeb.HostKeyDialog
@@ -77,7 +78,7 @@ defmodule SsmWeb.DiffLive do
       |> assign(detail: nil, detail_error: nil, detail_loading: false)
       |> assign(key_owners: %{}, host_auths: %{}, keyfiles: %{}, unknown_key: nil)
       |> assign(remove_user: nil, host_key: nil, host_key_busy: false)
-      |> assign(host_form: nil, managed: nil)
+      |> assign(host_form: nil, managed: nil, add_access: nil)
       |> HostList.init()
       |> SsmWeb.PostureCheckAll.init()
 
@@ -896,6 +897,62 @@ defmodule SsmWeb.DiffLive do
     end
   end
 
+  # "Add access" on a login: an SSH user or (admin) a certificate authority
+  # gets an access entry for that login here; host and login come from the
+  # dialog, never from the form (`SsmWeb.AddAccessDialog`).
+  def handle_event("add-access-open", %{"login" => login}, socket) do
+    with false <- read_only?(socket),
+         %Host{disabled: false} = host <- fresh_selected(socket),
+         true <- shown_login?(socket, login) do
+      taken =
+        for auth <- Authorizations.list_authorizations(scope(socket), host_id: host.id),
+            auth.login == login,
+            into: MapSet.new(),
+            do: auth.user_id
+
+      dialog =
+        AddAccessDialog.open(host, login, Users.list_users(), taken, admin?(socket))
+
+      {:noreply, assign(socket, :add_access, dialog)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Cannot add access to this login.")}
+    end
+  end
+
+  def handle_event("add-access-validate", %{"access" => params}, socket) do
+    case socket.assigns.add_access do
+      %{} = dialog ->
+        {:noreply, assign(socket, :add_access, AddAccessDialog.change(dialog, params))}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "add-access-save",
+        %{"access" => params},
+        %{assigns: %{add_access: %{} = d}} = socket
+      ) do
+    with false <- read_only?(socket),
+         %Host{id: id, disabled: false} = host when id == d.host_id <- fresh_selected(socket) do
+      attrs = AddAccessDialog.attrs(d, params)
+      role = [role: socket.assigns.current_user.role]
+      add_access(socket, host, d, Authorizations.create_authorization(scope(socket), attrs, role))
+    else
+      _ ->
+        {:noreply,
+         socket
+         |> assign(:add_access, nil)
+         |> put_flash(:error, "Cannot add access to this login.")}
+    end
+  end
+
+  def handle_event("add-access-save", _params, socket), do: {:noreply, socket}
+
+  def handle_event("add-access-cancel", _params, socket),
+    do: {:noreply, assign(socket, :add_access, nil)}
+
   # "Remove <user>": a dialog lists the login's lines and marks every key of
   # that SSH user (a user can hold several); confirming deletes the manual
   # authorization (a grant row only through its grant), optionally syncs
@@ -1201,6 +1258,31 @@ defmodule SsmWeb.DiffLive do
   end
 
   defp parse_id(_value), do: :error
+
+  defp add_access(socket, host, dialog, {:ok, auth}) do
+    Ssm.Activity.Entries.authorization(:create, auth, actor(socket))
+    user = Users.get_user(auth.user_id)
+
+    {:noreply,
+     socket
+     |> assign(:add_access, nil)
+     |> put_flash(:info, "#{user.username} now has access as #{dialog.login} on #{host.name}.")
+     |> start_detail_async(host)}
+  end
+
+  defp add_access(socket, _host, dialog, {:error, %Ecto.Changeset{} = changeset}),
+    do: {:noreply, assign(socket, :add_access, AddAccessDialog.refused(dialog, changeset))}
+
+  defp add_access(socket, _host, _dialog, _error) do
+    {:noreply,
+     socket |> assign(:add_access, nil) |> put_flash(:error, "Could not create the access entry.")}
+  end
+
+  # a login of the host's current diff (the page only offers those)
+  defp shown_login?(%{assigns: %{detail: %HostDiff{logins: logins}}}, login),
+    do: Enum.any?(logins, &(&1.login == login))
+
+  defp shown_login?(_socket, _login), do: false
 
   defp allow_grant(socket, host, user, login) do
     if Authorizations.exists?(user.id, host.id, login) do
@@ -1828,6 +1910,8 @@ defmodule SsmWeb.DiffLive do
 
       <SsmWeb.ManagedLoginsComponents.managed_logins_modal :if={@managed} managed={@managed} />
 
+      <AddAccessDialog.add_access_modal :if={@add_access} dialog={@add_access} />
+
       <HostKeyDialog.host_key_modal
         :if={@host_key && @selected}
         dialog={@host_key}
@@ -2069,6 +2153,18 @@ defmodule SsmWeb.DiffLive do
             name="hero-check"
             class="hidden size-4 text-success [[data-copied]_&]:inline-block"
           /> Copy authorized_keys
+        </button>
+        <button
+          :if={@current_user.role != "viewer" and not @selected.disabled}
+          id={"add-access-#{@login.login}"}
+          type="button"
+          class="btn btn-ghost btn-xs"
+          phx-click="add-access-open"
+          phx-value-login={@login.login}
+          title={"Give an SSH user or certificate authority access as #{@login.login} (database only)"}
+          aria-label={"Give an SSH user or certificate authority access as #{@login.login} (database only)"}
+        >
+          <.icon name="hero-user-plus" class="size-4" /> Add access
         </button>
         <button
           :if={
