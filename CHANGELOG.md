@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.23.2] - 2026-12-18
+
 ### Added
 
 - Hosts page: a "Needs sync" tab next to "Pending sync" lists the enabled hosts whose last key
