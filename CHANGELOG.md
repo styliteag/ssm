@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Proxmox VE: root's `authorized_keys` is a link to the cluster file
+  `/etc/pve/priv/authorized_keys`. ssm reported it as unsafe and did not read it, and a sync
+  replaced the link with a plain file, which cut the node off the cluster's keys. ssm now reads
+  and writes the cluster file for root (only for exactly that link); the link stays. A write
+  changes root's keys on every node of the cluster, so give all nodes the same access for root.
+  A write that would drop a cluster node's own key (`root@<node>`, used for migration and
+  replication) is refused as `unsafe (pve_node_key)`: add those keys to ssm first.
+
 ## [4.23.0] - 2026-12-15
 
 ### Added

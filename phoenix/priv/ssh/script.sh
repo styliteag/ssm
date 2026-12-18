@@ -165,7 +165,9 @@ keyfile_unsafe() {
         return 0
     fi
     file="$(login_home "$1")/${authorized_keys_location}"
-    if [ -h "${file}" ]; then
+    if [ -n "$(pve_keyfile "$1")" ]; then
+        return 0
+    elif [ -h "${file}" ]; then
         echo "symlink"
     elif [ ! -e "${file}" ]; then
         return 0
@@ -174,6 +176,98 @@ keyfile_unsafe() {
     elif [ -n "$(find "${file}" -prune -links +1 2>/dev/null)" ]; then
         echo "hardlink"
     fi
+}
+
+# ---------------------------------------------------------------------------
+# Proxmox VE keeps root's keys in one file for every node of the cluster
+# (pmxcfs, /etc/pve/priv/authorized_keys) and links ~root/.ssh/authorized_keys
+# to it. Only root can plant a link in root's ~/.ssh and only root can write
+# /etc/pve, so for root, and only for exactly that link, ssm reads and writes
+# the cluster file: a write changes root's keys on every node. The link
+# stays (replacing it would cut the node off the cluster's keys). A write
+# never drops a node's own key (root@<node>, the key pvecm put there for
+# migration and replication). SSM_SYSROOT is a prefix for the tests.
+# ---------------------------------------------------------------------------
+
+pve_keys_path() {
+    printf "%s" "${SSM_SYSROOT:-}/etc/pve/priv/authorized_keys"
+}
+
+# The cluster file when the login is uid 0, its ~/.ssh is safe and its
+# authorized_keys is a link with exactly the cluster file's path as text,
+# and the cluster file is a plain root-owned file with one link; else "".
+pve_keyfile() {
+    pve_entry=$(do_getent_passwd "$1") || return 0
+    [ "$(printf "%s" "${pve_entry}" | cut -d: -f3)" = "0" ] || return 0
+    [ -z "$(ssh_dir_unsafe "$1")" ] || return 0
+    pve_link="$(printf "%s" "${pve_entry}" | cut -d: -f6)/${authorized_keys_location}"
+    [ -h "${pve_link}" ] || return 0
+    command -v readlink >/dev/null 2>&1 || return 0
+    pve_target=$(pve_keys_path)
+    [ "$(readlink "${pve_link}" 2>/dev/null)" = "${pve_target}" ] || return 0
+    plain_entry "${pve_target}" || return 0
+    [ -n "$(find "${pve_target}" -prune -user 0 2>/dev/null)" ] || return 0
+    printf "%s" "${pve_target}"
+}
+
+# The blobs of the cluster nodes' own keys in the content on stdin: lines
+# whose comment is root@<node> for a node under /etc/pve/nodes.
+pve_node_blobs() {
+    nodes_dir="${SSM_SYSROOT:-}/etc/pve/nodes"
+    nodes=$(ls -1 "${nodes_dir}" 2>/dev/null | tr '\n' ' ') || nodes=""
+    tr -d '\r' | ssm_nodes=" ${nodes}" LC_ALL=C awk '{
+        if (substr($NF, 1, 5) != "root@") next
+        node = substr($NF, 6)
+        if (index(ENVIRON["ssm_nodes"], " " node " ") == 0) next
+        for (i = 1; i < NF; i++) if ($i ~ /^AAAA[A-Za-z0-9+\/=]+$/) { print $i "\t" $NF; break }
+    }' | LC_ALL=C sort -u
+}
+
+# set_authorized_keyfile for root's link to the cluster file $1: stdin
+# becomes the file (ssm's header first), written to a fresh temp file in
+# the cluster directory and renamed over the file (as Proxmox's own tools
+# write /etc/pve). $2: the sha256 the listing read, "" for no check.
+pve_set_keys() {
+    pve_dir="${1%/*}"
+    cd "${pve_dir}" || { echo "Couldn't enter ${pve_dir}"; exit 1; }
+    if [ "$(pwd -P)" != "${pve_dir}" ]; then
+        echo "Keyfile is unsafe (pve_dir), aborting."
+        exit 1
+    fi
+    if ! plain_entry authorized_keys; then
+        echo "Keyfile is unsafe (race), aborting."
+        exit 1
+    fi
+    old=$(read_keyfile authorized_keys) || { echo "Keyfile is unsafe (race), aborting."; exit 1; }
+    if [ -n "$2" ] && [ "$(printf "%s" "${old}" | content_sha)" != "$2" ]; then
+        echo "Keyfile changed since it was read (stale), aborting."
+        exit 1
+    fi
+    new=$(cat -)
+    new_blobs=$(printf "%s\n" "${new}" | key_blobs)
+    dropped=$(printf "%s\n" "${old}" | pve_node_blobs | while IFS="$(printf '\t')" read -r blob name; do
+        printf "%s\n" "${new_blobs}" | grep -qxF "${blob}" || printf "%s " "${name}"
+    done)
+    if [ -n "${dropped}" ]; then
+        echo "Keyfile is unsafe (pve_node_key), aborting: the write would drop the cluster node key of ${dropped% }."
+        exit 1
+    fi
+    suffix=$(random_suffix) || { echo "No random name available (od failed), aborting."; exit 1; }
+    tmp_suffix=$(random_suffix) || { echo "No random name available (od failed), aborting."; exit 1; }
+    if [ "${old%%
+*}" != "${keyfile_head}" ]; then
+        if ! (umask 077 && set -C && printf "%s\n" "${old}" > "authorized_keys.backup.${suffix}"); then
+            echo "Couldn't keep a backup of the cluster keyfile, aborting."
+            exit 1
+        fi
+    fi
+    tmp=".authorized_keys.ssm.${tmp_suffix}"
+    if ! (umask 077 && set -C && { printf "%s\n" "${keyfile_head}"; printf "%s\n" "${new}"; } > "${tmp}"); then
+        echo "Couldn't create a temporary keyfile in ${pve_dir}"
+        exit 1
+    fi
+    replace_entry "${tmp}" authorized_keys
+    exit 0
 }
 
 # Run "$@" with a time limit where timeout(1) exists (a FIFO swapped in
@@ -652,6 +746,9 @@ get_authorized_keyfile_for() {
     if [ -n "$(keyfile_unsafe "${login}")" ]; then
         exit 0
     fi
+    # root's link to the Proxmox cluster file: read the file itself
+    pve=$(pve_keyfile "${login}")
+    [ -z "${pve}" ] || keyfile_location="${pve}"
 
     if [ ! -e "${keyfile_location}" ]; then
         echo "Couldn't find authorized_keys for this login."
@@ -889,6 +986,12 @@ handle_set_authorized_keyfile() {
     fi
 
     home=$(login_home "${login}")
+
+    # root's link to the Proxmox cluster file: written there, the link stays
+    pve=$(pve_keyfile "${login}")
+    if [ -n "${pve}" ]; then
+        pve_set_keys "${pve}" "${3:-}"
+    fi
 
     # Work inside the real ~/.ssh with relative names only: the cwd stays on
     # that directory even if the user swaps the path to a link afterwards.

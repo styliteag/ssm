@@ -126,6 +126,17 @@ with `midclt` and `python3` a write is `midclt call user.update <id> {"sshpubkey
 `python3 -I`, run in `/`; user found by `user.query` name, mapped by name and uid as above) and the
 middleware writes the file; without them it stays host-wide readonly (`Product is Truenas
 Scale|Core`). Simulated in `test/ssm/ssh/script_truenas_test.exs`; on a real box only reads were run.
+Proxmox VE (`script.sh` `pve_keyfile`): root's `~/.ssh/authorized_keys` is a link to the cluster file
+`/etc/pve/priv/authorized_keys` (pmxcfs, shared by every node). For a uid-0 login with a safe
+`~/.ssh` whose `authorized_keys` link text is exactly that path, and a plain root-owned single-link
+cluster file, the listing reads the cluster file and a write goes there (`pve_set_keys`: stale check
+on the cluster file, a copy of a handwritten file as `authorized_keys.backup.<random>` next to it,
+header + content into a fresh `O_EXCL` temp file in `/etc/pve/priv`, renamed over the file); the
+link stays. Every other link (another login, another target) is handled as before. A write that
+drops a node's own key (comment `root@<node>` for a node under `/etc/pve/nodes`) is refused
+`unsafe (pve_node_key)`. A write changes root's keys on every cluster node, so the nodes are ssm
+hosts sharing one file: different access for root per node makes them overwrite each other.
+Simulated in `test/ssm/ssh/script_proxmox_test.exs`; not run on a real host yet.
 Sync and readonly markers (`Ssm.Diffs.sync_host/2`): a host-wide marker (`system_readonly`, vendor
 platform) stops a sync before any write; a login's own `~/.ssh/user_readonly` counts only when root
 owns it (`script.sh` `user_readonly_state`, `find -user 0`), inside a `~/.ssh` that root owns and
@@ -137,7 +148,7 @@ others are written and the sync fails with `{:ssh_readonly, _}` naming skipped a
 partial sync, API 409 `SSH_READONLY`). A `user_readonly` owned by anyone else is ignored (reported as
 `readonly_ignored`, shown in the diff and the audit entry); the marker must be a plain file with one
 link, and its content is never shown (fixed reason `user_readonly (root-owned)`). `script.sh` runs as
-root and never reads or writes through a link. A symlinked/hardlinked/non-regular `authorized_keys`
+root and never reads or writes through a link (one exception: root's Proxmox VE link, above). A symlinked/hardlinked/non-regular `authorized_keys`
 is reported `unsafe` (`symlink|hardlink|special`), not read, but still written: the entry is
 replaced, never written through, so revocation reaches it. A login without `~/.ssh` gets one at write time
 (`script.sh` `ensure_ssh_dir`: only in a home that exists and is no symlink, `mkdir` under
