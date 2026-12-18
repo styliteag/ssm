@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Hosts page: a "Needs sync" tab next to "Pending sync" lists the enabled hosts whose last key
+  check found differences: the hosts "Sync all" would write. "Pending sync" stays what it was:
+  hosts where access was removed in ssm and not yet synced.
+
 ## [4.23.1] - 2026-12-18
 
 ### Fixed

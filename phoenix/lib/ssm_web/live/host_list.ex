@@ -54,6 +54,7 @@ defmodule SsmWeb.HostList do
     {"active", "Active"},
     {"all", "All"},
     {"pending", "Pending sync"},
+    {"needs_sync", "Needs sync"},
     {"offline", "Connection errors"}
   ]
   @extra_filters [
@@ -322,10 +323,11 @@ defmodule SsmWeb.HostList do
     do: StatusText.connection(keys) != StatusText.connection(connection)
 
   # what the filters read: the revocation-pending marks
-  # (`Revocations.pending/1`), the stored key checks and the rated login
-  # postures (`Ssm.Posture`)
+  # (`Revocations.pending/1`), the stored key checks, the rated login
+  # postures (`Ssm.Posture`) and the key statuses (a connection test does
+  # not replace them)
   defp filter_ctx(assigns),
-    do: {assigns.pending_revocations, assigns.checks, assigns.postures}
+    do: {assigns.pending_revocations, assigns.checks, assigns.postures, assigns.statuses}
 
   defp matches_filter?("active", host, _status, _ctx), do: not host.disabled
   defp matches_filter?("all", _host, _status, _ctx), do: true
@@ -340,15 +342,19 @@ defmodule SsmWeb.HostList do
 
   defp matches_filter?("changed", _host, status, _ctx), do: match?({:host_key_changed, _}, status)
 
-  defp matches_filter?("pending", host, _status, {pending, _stored, _postures}),
+  defp matches_filter?("pending", host, _status, {pending, _stored, _postures, _keys}),
     do: Map.has_key?(pending, host.id)
 
+  # key differences found by the last key check: what "Sync all" writes
+  defp matches_filter?("needs_sync", host, _status, {_pending, _stored, _postures, keys}),
+    do: not host.disabled and match?({:drift, _, _}, keys[host.id])
+
   # a file sshd reads keys from that ssm does not manage (last key check)
-  defp matches_filter?("unmanaged", host, _status, {_pending, stored, _postures}),
+  defp matches_filter?("unmanaged", host, _status, {_pending, stored, _postures, _keys}),
     do: Ssm.Diffs.HostCheck.unmanaged?(stored[host.id])
 
   # login security findings (Ssm.Posture.Rating flags)
-  defp matches_filter?(flag, host, _status, {_pending, _stored, postures})
+  defp matches_filter?(flag, host, _status, {_pending, _stored, postures, _keys})
        when flag in ~w(password_login sudo_all su_root) do
     case postures[host.id] do
       %{flags: flags} -> String.to_existing_atom(flag) in flags

@@ -39,6 +39,21 @@ defmodule SsmWeb.HostsLiveTest do
     assert has_element?(view, "#sync-all[data-confirm-type='sync 1']")
   end
 
+  test "the Needs sync tab lists the hosts Sync all would write", %{conn: conn} do
+    drifted = host_fixture(%{name: "drifted"})
+    clean = host_fixture(%{name: "clean"})
+    Ssm.Diffs.StatusCache.put(drifted.id, {:needs_sync, 0, 12})
+    Ssm.Diffs.StatusCache.put(clean.id, :synced)
+
+    {:ok, view, _} = live(conn, ~p"/hosts")
+    assert has_element?(view, "#filter-needs_sync", "Needs sync (1)")
+
+    view |> element("#filter-needs_sync") |> render_click()
+
+    assert has_element?(view, "#hosts-#{drifted.id}")
+    refute has_element?(view, "#hosts-#{clean.id}")
+  end
+
   test "one Hosts page includes comparison and sync on both list URLs", %{conn: conn} do
     host = host_fixture(%{name: "drifted"})
     other = host_fixture(%{name: "clean"})
